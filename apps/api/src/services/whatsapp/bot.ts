@@ -4,7 +4,8 @@ import { env } from "../../env.js";
 import { loadBrandContext } from "../../lib/brand.js";
 import { getClient } from "../chat.js";
 import { findScopeDocuments, retrievePassages } from "../documents.js";
-import { advanceStage, menuItemFromReply, parseAiReply, wantsHuman, REPLY_WINDOW_MS } from "./logic.js";
+import { advanceStage, menuItemFromReply, parseAiReply, wantsHuman, withAiDisclosure, REPLY_WINDOW_MS } from "./logic.js";
+import { alertBrokers } from "./alerts.js";
 import { decryptToken } from "../../lib/social-crypto.js";
 import { markReadTyping } from "./graph.js";
 import { sendImage, sendMenu, sendText } from "./send.js";
@@ -36,6 +37,7 @@ async function handoff(number: WhatsappNumber, contact: WhatsappContact): Promis
   // Conditional on the stored row: `contact` may predate a stage the AI saved in this same turn.
   await prisma.whatsappContact.updateMany({ where: { id: contact.id, stage: "new" }, data: { stage: "engaged" } });
   await sendText(number, contact, number.handoffMessage || DEFAULT_HANDOFF, "bot");
+  await alertBrokers(contact.id, "handoff");
 }
 
 async function isNewConversation(number: WhatsappNumber, contact: WhatsappContact, current: WhatsappMessage): Promise<boolean> {
@@ -66,7 +68,8 @@ export async function handleInbound(messageId: string): Promise<void> {
     // A reply sent after this message means it was already handled (retry) or a human answered.
     prisma.whatsappMessage.findFirst({ where: { contactId: msg.contactId, direction: "out", createdAt: { gt: msg.createdAt }, source: { in: ["bot", "human"] } }, select: { id: true } }),
   ]);
-  if (!number || !contact || number.status !== "active" || number.botMode === "off" || contact.botPaused || answered) return;
+  // Brokers ("staff") message this number too; the bot never answers them.
+  if (!number || !contact || contact.kind === "staff" || number.status !== "active" || number.botMode === "off" || contact.botPaused || answered) return;
   // Read ticks + "typing…" right away so the customer sees life while we work.
   if (msg.waMessageId) void markReadTyping(decryptToken(number.accessTokenEnc), number.phoneNumberId, msg.waMessageId);
   timing("bot.start", { messageId, waitedMs: Date.now() - msg.createdAt.getTime(), setupMs: ms(t0) });
@@ -83,7 +86,9 @@ export async function handleInbound(messageId: string): Promise<void> {
   if (wantsHuman(text, number.handoffKeywords)) return handoff(number, contact);
 
   const fresh = await isNewConversation(number, contact, msg);
-  const greeting = number.greeting || DEFAULT_GREETING;
+  const brandName = fresh ? ((await prisma.brand.findUnique({ where: { id: number.brandId }, select: { name: true } }))?.name ?? "us") : "";
+  // Every new conversation starts by saying this is an AI assistant.
+  const greeting = withAiDisclosure(number.greeting || DEFAULT_GREETING, brandName);
   if (number.botMode === "menu" || (number.botMode === "hybrid" && fresh)) {
     if (menu.length) return sendMenu(number, contact, greeting, menu);
     if (number.botMode === "menu") return sendText(number, contact, greeting, "bot");
@@ -121,6 +126,8 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
     `ALREADY KNOWN ABOUT THIS PERSON: ${JSON.stringify(known)}`,
     [
       "RULES:",
+      "- You are an AI assistant, not a person. If asked, say so plainly, and offer a call from the team. Never pretend to be human.",
+      "- Never state or hint at a price or a lakh/crore figure, even if a document has one. Ask for their budget range instead and say the team will share pricing on a call.",
       "- Use only the facts above. Never invent prices, availability, dates, approvals or offers. If you don't have it, say a team member will confirm and set handoff true.",
       "- Reply like WhatsApp: short, warm, plain text, max ~60 words, no markdown. Match the customer's language (English, Hindi, Telugu, etc.).",
       `- Qualify gently, ONE question at a time, never re-ask something already known. Fields you may capture: ${FIELD_HELP}.`,

@@ -78,6 +78,7 @@ describe("buildSystemPrompt", () => {
     learnings: [{ agent: "content", text: "Short hooks work", evidence: "owner said so", confidence: "low", status: "observation" }],
     decisions: [],
     crm: null,
+    performance: null,
     today: "Sunday, 29 November 2026",
     webSearch: false,
   };
@@ -96,5 +97,22 @@ describe("threadTitle", () => {
   it("shortens long first messages", () => {
     expect(threadTitle("a ".repeat(50)).length).toBeLessThanOrEqual(60);
     expect(threadTitle("  Make a reel  ")).toBe("Make a reel");
+  });
+});
+
+describe("spendStatus", () => {
+  it("converts to rupees and flags over budget without capping", async () => {
+    const { spendStatus } = await import("@catgpt/types");
+    const ok = spendStatus({ month: "2026-11", agentsUsd: 50, reelsUsd: 100, usdInr: 88, budgetInr: 20000 });
+    expect(ok).toMatchObject({ agentsInr: 4400, reelsInr: 8800, totalInr: 13200, pct: 66, over: false });
+    expect(spendStatus({ month: "2026-11", agentsUsd: 200, reelsUsd: 50, usdInr: 88, budgetInr: 20000 })).toMatchObject({ totalInr: 22000, pct: 110, over: true });
+  });
+});
+
+describe("claudeCostUsd", () => {
+  it("prices tokens and web searches at list price", async () => {
+    const { claudeCostUsd } = await import("./llm.js");
+    expect(claudeCostUsd("claude-opus-5-5", { input_tokens: 1_000_000, output_tokens: 100_000, server_tool_use: { web_search_requests: 3 } })).toBeCloseTo(4 + 2 + 0.03);
+    expect(claudeCostUsd("unknown-model", { input_tokens: 1000, output_tokens: 1000 })).toBe(0);
   });
 });

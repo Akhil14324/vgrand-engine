@@ -43,6 +43,9 @@ export const toNumberDto = (n: WhatsappNumber & { brand: { name: string } }): Wa
   menu: menuOf(n),
   handoffKeywords: n.handoffKeywords,
   handoffMessage: n.handoffMessage,
+  brokerPhones: n.brokerPhones,
+  alertTemplate: n.alertTemplate,
+  followUpMinutes: n.followUpMinutes,
   createdAt: n.createdAt.toISOString(),
 });
 

@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
-import { useSaveWaSettings } from "@/lib/whatsapp-hooks";
+import { useSaveWaSettings, useWaTemplates } from "@/lib/whatsapp-hooks";
 
 const MODE_HELP: Record<WaBotMode, string> = {
   off: "The bot never replies. Your team answers from the Inbox.",
@@ -31,7 +31,12 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
     menu: number.menu,
     handoffKeywords: number.handoffKeywords.join(", "),
     handoffMessage: number.handoffMessage,
+    brokerPhones: number.brokerPhones.map((p) => `+${p}`).join(", "),
+    alertTemplate: number.alertTemplate,
+    followUpMinutes: number.followUpMinutes,
   });
+  const templates = useWaTemplates(number.id);
+  const approved = (templates.data ?? []).filter((t) => t.metaStatus === "approved");
   const setItem = (i: number, p: Partial<WaMenuItem>) => setS({ ...s, menu: s.menu.map((m, j) => (j === i ? { ...m, ...p } : m)) });
   const needsMenu = (s.botMode === "menu" || s.botMode === "hybrid") && s.menu.length === 0;
   return (
@@ -92,11 +97,35 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
         </Card>
       )}
 
+      <Card className="space-y-2 p-4">
+        <h3 className="text-sm font-semibold">Broker alerts</h3>
+        <p className="text-xs text-muted-foreground">
+          Every new lead, and every lead that asks for a person, alerts one broker on WhatsApp right away (taking turns). If nobody replies in the Inbox or logs a call in the CRM within the time below, a follow-up alert goes to that broker and the next one. Brokers&apos; own messages to this number never reach the bot or the CRM.
+        </p>
+        <Input placeholder="Broker numbers, comma separated: +91 98765 43210, +91 91234 56789" value={s.brokerPhones} onChange={(e) => setS({ ...s, brokerPhones: e.target.value })} aria-label="Broker phone numbers" />
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span>Follow up after</span>
+          <Input type="number" min={5} max={240} className="h-8 w-20" value={s.followUpMinutes} onChange={(e) => setS({ ...s, followUpMinutes: Number(e.target.value) || 15 })} aria-label="Follow-up minutes" />
+          <span>minutes</span>
+        </div>
+        <Select value={s.alertTemplate} onChange={(e) => setS({ ...s, alertTemplate: e.target.value })} aria-label="Alert template">
+          <option value="">No alert template</option>
+          {approved.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          WhatsApp only allows free text to someone who messaged this number in the last 24 hours. Ask each broker to send &quot;hi&quot; once a day, or create an approved Utility template with {"{{1}}"} lead name, {"{{2}}"} phone, {"{{3}}"} details and pick it here.
+        </p>
+      </Card>
+
       <Button
         disabled={save.isPending || needsMenu || s.menu.some((m) => !m.title.trim())}
         onClick={() =>
           save.mutate(
-            { ...s, handoffKeywords: s.handoffKeywords.split(",").map((k) => k.trim()).filter(Boolean) },
+            {
+              ...s,
+              handoffKeywords: s.handoffKeywords.split(",").map((k) => k.trim()).filter(Boolean),
+              brokerPhones: s.brokerPhones.split(",").map((k) => k.trim()).filter(Boolean),
+            },
             { onSuccess: () => toast.success("Bot settings saved"), onError: (e) => toast.error(e instanceof ApiRequestError ? e.message : "Could not save") },
           )
         }

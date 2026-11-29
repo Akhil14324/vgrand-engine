@@ -3,6 +3,7 @@ import { captureWhatsappLead, captureWhatsappLeadForMessage } from "../crm/captu
 import { enqueueJob, registerJobHandler, wakeJobWorker, type ShortsJobRow } from "../shorts/jobs.js";
 import { handleInbound } from "./bot.js";
 import { runBroadcast } from "./broadcast.js";
+import { alertBrokers, runLeadFollowUp } from "./alerts.js";
 import { isOptIn, isOptOut, parseWebhook, type InboundMessage, type StatusUpdate } from "./logic.js";
 import { sendText } from "./send.js";
 
@@ -60,6 +61,13 @@ async function storeInbound(numberId: string, ev: InboundMessage): Promise<boole
   }
   if (!contact.name && ev.profileName) await prisma.whatsappContact.update({ where: { id: contact.id }, data: { name: ev.profileName } });
 
+  // A broker messaging the number is staff: stored in the inbox (opens their 24 h alert window), never a lead or a bot chat.
+  const brokers = (await prisma.whatsappNumber.findUnique({ where: { id: numberId }, select: { brokerPhones: true } }))?.brokerPhones ?? [];
+  if (brokers.includes(ev.waId)) {
+    if (contact.kind !== "staff") await prisma.whatsappContact.update({ where: { id: contact.id }, data: { kind: "staff" } });
+    return true;
+  }
+
   await captureWhatsappLead(contact.id); // never throws
 
   // Consent keywords are handled before the bot ever sees the message.
@@ -88,7 +96,10 @@ export function registerWhatsappHandlers(): void {
       await handleInbound(id);
     } finally {
       await captureWhatsappLeadForMessage(id); // the bot may have moved the stage or learned details
+      const msg = await prisma.whatsappMessage.findUnique({ where: { id }, select: { contactId: true } });
+      if (msg) await alertBrokers(msg.contactId, "new"); // once per lead; never throws
     }
   });
+  registerJobHandler("wa_lead_followup", async (job: ShortsJobRow) => runLeadFollowUp(job));
   registerJobHandler("wa_broadcast", runBroadcast);
 }

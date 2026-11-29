@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Bot } from "lucide-react";
-import type { MarketingAgentKey } from "@catgpt/types";
+import { AlertTriangle, ArrowLeft, Bot, Wallet } from "lucide-react";
+import type { MarketingAgentKey, MarketingSpendDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiRequestError } from "@/lib/api";
 import { useBrands } from "@/lib/hooks";
 import { useMarketingState } from "@/lib/marketing-agents-hooks";
+import { cn } from "@/lib/utils";
 import { AgentChat } from "./agent-chat";
 import { AgentRoster } from "./agent-roster";
 import { MemoryPanel } from "./memory-panel";
@@ -69,6 +70,7 @@ function Team({ brandId }: { brandId: string }) {
   const s = state.data;
   return (
     <div className="space-y-4">
+      <SpendBar spend={s.spend} />
       <AgentRoster selected={agent} onSelect={setAgent} statuses={s.agents} />
       {!s.provider && (
         <Card tone="warn" className="p-3 text-sm">No AI model is configured on the server. Add <code>ANTHROPIC_API_KEY</code> to the API service (Railway variables) to switch the agents on.</Card>
@@ -79,6 +81,26 @@ function Team({ brandId }: { brandId: string }) {
         <MemoryPanel state={s} />
       </div>
       {s.provider && <p className="text-center text-[11px] text-muted-foreground">Model: {s.provider}</p>}
+    </div>
+  );
+}
+
+const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+/** This month's AI-tools spend against the budget. Over budget = a flag, never a block. */
+function SpendBar({ spend }: { spend: MarketingSpendDto }) {
+  return (
+    <div className={cn("space-y-1.5 rounded-2xl border p-3", spend.over && "border-red-500/60 bg-red-500/5")}>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {spend.over ? <AlertTriangle className="size-4 text-red-600" /> : <Wallet className="size-4 text-muted-foreground" />}
+        <span className="font-semibold">AI tools this month: {inr(spend.totalInr)}</span>
+        <span className="text-muted-foreground">of {inr(spend.budgetInr)} ({spend.pct}%)</span>
+        <span className="ml-auto text-xs text-muted-foreground">Agents {inr(spend.agentsInr)} · Reels {inr(spend.reelsInr)}</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className={cn("h-full rounded-full transition-all", spend.over ? "bg-red-500" : spend.pct >= 80 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${Math.min(100, Math.max(1, spend.pct))}%` }} />
+      </div>
+      <p className={cn("text-[11px]", spend.over ? "font-medium text-red-700 dark:text-red-300" : "text-muted-foreground")}>{spend.notes.join(" ")}</p>
     </div>
   );
 }

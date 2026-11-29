@@ -79,7 +79,9 @@ export async function whatsappRoutes(app: FastifyInstance) {
     const s = parseBody(waSettingsSchema, req.body);
     if (new Set(s.menu.map((m) => m.id)).size !== s.menu.length) throw badRequest("Menu item ids must be unique");
     if (s.menu.some((m) => m.kind === "link" && !m.url)) throw badRequest("A link item needs a URL");
-    const u = await prisma.whatsappNumber.update({ where: { id: n.id }, data: { ...s, menu: s.menu as unknown as Prisma.InputJsonValue }, include: { brand: { select: { name: true } } } });
+    const brokerPhones = [...new Set(s.brokerPhones.map((p) => normalizePhone(p)))];
+    if (brokerPhones.some((p) => !p)) throw badRequest("A broker phone number is not valid. Use 10 digits or +country code.");
+    const u = await prisma.whatsappNumber.update({ where: { id: n.id }, data: { ...s, brokerPhones: brokerPhones as string[], menu: s.menu as unknown as Prisma.InputJsonValue }, include: { brand: { select: { name: true } } } });
     return toNumberDto(u);
   });
 

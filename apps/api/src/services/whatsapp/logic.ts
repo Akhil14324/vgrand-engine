@@ -245,3 +245,47 @@ export function parseAiReply(raw: string): AiTurn {
 const STAGE_RANK: Record<string, number> = { new: 0, engaged: 1, qualified: 2, site_visit: 3, won: 4, lost: 4 };
 /** The bot only ever moves a lead forward, never backward or out of won/lost. */
 export const advanceStage = (current: string, next: string | null): string => (next && (STAGE_RANK[next] ?? 0) > (STAGE_RANK[current] ?? 0) && (STAGE_RANK[current] ?? 0) < 4 ? next : current);
+
+/* ------------------------- AI disclosure + broker alerts ------------------------- */
+
+/** The bot says it is an AI on every new conversation, unless the owner's greeting already does. */
+export function withAiDisclosure(greeting: string, brandName: string): string {
+  if (/\bAI\b|artificial intelligence/i.test(greeting)) return greeting;
+  return `I'm the AI assistant for ${brandName}. ${greeting}`.trim();
+}
+
+/** Round-robin: the broker at `cursor`, and the cursor for the next lead. */
+export function nextBroker(phones: string[], cursor: number): { phone: string | null; cursor: number } {
+  if (!phones.length) return { phone: null, cursor };
+  const i = ((cursor % phones.length) + phones.length) % phones.length;
+  return { phone: phones[i]!, cursor: i + 1 };
+}
+
+export type LeadAlertKind = "new" | "handoff" | "followup";
+
+export interface LeadAlertInput {
+  kind: LeadAlertKind;
+  brand: string;
+  name: string | null;
+  waId: string;
+  fields: Record<string, string>;
+  lastMessage: string | null;
+  minutes?: number;
+}
+
+/** Template values: {{1}} lead name, {{2}} phone, {{3}} details. */
+export function leadAlertValues(a: LeadAlertInput): [string, string, string] {
+  const details = Object.entries(a.fields)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(", ");
+  const said = a.lastMessage ? `Said: "${a.lastMessage.slice(0, 120)}"` : "";
+  const why = a.kind === "followup" ? `Nobody has called in ${a.minutes ?? 15} min.` : a.kind === "handoff" ? "Asked for a person." : "New enquiry.";
+  return [a.name || "New lead", `+${a.waId}`, [why, details, said].filter(Boolean).join(" ").slice(0, 900)];
+}
+
+export function leadAlertText(a: LeadAlertInput): string {
+  const [name, phone, details] = leadAlertValues(a);
+  const head = a.kind === "followup" ? "⏰ FOLLOW-UP: lead not called yet" : a.kind === "handoff" ? "📞 Lead wants a call" : "🔔 New lead";
+  return `${head} (${a.brand})\n${name} · ${phone}\n${details}\nCall now: https://wa.me/${a.waId}`;
+}

@@ -10,8 +10,9 @@ import { ApiRequestError } from "@/lib/api";
 import { useAddRule, useDeleteLearning, useDeleteRule, useUpdateLearning } from "@/lib/marketing-agents-hooks";
 import { cn } from "@/lib/utils";
 import { AgentAvatar } from "./agent-roster";
+import { PerformancePanel } from "./performance-panel";
 
-type Tab = "rules" | "learnings" | "log";
+type Tab = "performance" | "rules" | "learnings" | "log";
 const err = (e: unknown) => toast.error(e instanceof ApiRequestError ? e.message : "Could not save that");
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -24,24 +25,26 @@ const STATUS_STYLE: Record<string, string> = {
 
 /** The three memory stores: rules (owner only), learnings (with proof), decision log. */
 export function MemoryPanel({ state }: { state: MarketingStateDto }) {
-  const [tab, setTab] = useState<Tab>("rules");
+  const [tab, setTab] = useState<Tab>("performance");
   const pending = state.learnings.filter((l) => l.status === "observation" || l.status === "hypothesis").length;
   return (
     <div className="flex min-h-[560px] flex-col overflow-hidden rounded-2xl border bg-card">
       <div className="flex border-b text-sm">
         {(
           [
+            ["performance", "Performance"],
             ["rules", "Rules"],
             ["learnings", `Learnings${pending ? ` (${pending})` : ""}`],
             ["log", "Decisions"],
           ] as const
         ).map(([k, label]) => (
-          <button key={k} type="button" onClick={() => setTab(k)} aria-pressed={tab === k} className={cn("flex-1 px-3 py-2 font-medium transition-colors", tab === k ? "border-b-2 border-primary" : "text-muted-foreground hover:text-foreground")}>
+          <button key={k} type="button" onClick={() => setTab(k)} aria-pressed={tab === k} className={cn("flex-1 px-2 py-2 text-xs font-medium transition-colors sm:text-sm", tab === k ? "border-b-2 border-primary" : "text-muted-foreground hover:text-foreground")}>
             {label}
           </button>
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {tab === "performance" && <PerformancePanel brandId={state.brandId} />}
         {tab === "rules" && <Rules state={state} />}
         {tab === "learnings" && <Learnings state={state} />}
         {tab === "log" && <Log state={state} />}

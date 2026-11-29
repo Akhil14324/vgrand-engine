@@ -6,7 +6,7 @@ export const WA_BOT_MODES = ["off", "menu", "ai", "hybrid"] as const;
 export type WaBotMode = (typeof WA_BOT_MODES)[number];
 export const WA_STAGES = ["new", "engaged", "qualified", "site_visit", "won", "lost"] as const;
 export type WaStage = (typeof WA_STAGES)[number];
-export const WA_KINDS = ["lead", "buyer"] as const;
+export const WA_KINDS = ["lead", "buyer", "staff"] as const;
 export const WA_MAX_MENU = 10;
 
 /** A tap-to-select item. "capture" starts the lead questions; "human" hands over. */
@@ -35,6 +35,11 @@ export const waSettingsSchema = z.object({
   menu: z.array(waMenuItemSchema).max(WA_MAX_MENU),
   handoffKeywords: z.array(z.string().trim().min(1).max(40)).max(20),
   handoffMessage: z.string().trim().max(1000),
+  /** Brokers alerted about every new lead (round-robin). Any format; normalised to digits. */
+  brokerPhones: z.array(z.string().trim().min(6).max(25)).max(10).default([]),
+  /** Approved template for alerts when a broker's 24 h window is closed. */
+  alertTemplate: z.string().trim().max(512).default(""),
+  followUpMinutes: z.number().int().min(5).max(240).default(15),
 });
 export type WaSettingsInput = z.infer<typeof waSettingsSchema>;
 
@@ -110,6 +115,9 @@ export interface WaNumberDto {
   menu: WaMenuItem[];
   handoffKeywords: string[];
   handoffMessage: string;
+  brokerPhones: string[];
+  alertTemplate: string;
+  followUpMinutes: number;
   createdAt: string;
   /** Set on connect / token replace when Meta refused the webhook subscription. */
   warning?: string | null;

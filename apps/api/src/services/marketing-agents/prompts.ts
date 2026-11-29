@@ -8,6 +8,8 @@ export interface AgentContext {
   learnings: { agent: string; text: string; evidence: string; confidence: string; status: string }[];
   decisions: { agent: string; action: string; reason: string; at: string }[];
   crm: string | null;
+  /** What the brand's real Instagram posts did at day 7 (from the performance sweep). */
+  performance: string | null;
   today: string;
   webSearch: boolean;
 }
@@ -54,7 +56,7 @@ ${list(ctx.ownerRules, "- (none yet)")}
 BRAND PROFILE:
 ${ctx.brandSummary.trim() || "(The owner has not written a brand profile yet. Ask for facts you need; never invent them.)"}
 
-${ctx.crm ? `CRM SNAPSHOT (your data):\n${ctx.crm}\n` : ""}
+${ctx.crm ? `CRM SNAPSHOT (your data):\n${ctx.crm}\n` : ""}${ctx.performance ? `INSTAGRAM PERFORMANCE (your data, measured at day 7):\n${ctx.performance}\nThe app replaces your predicted numbers with these when there is enough history; explain your reasoning, don't invent other figures.\n` : ""}
 WHAT THE TEAM HAS LEARNED (confirmed carries full weight; observation and hypothesis are unproven):
 ${list(learnings, "- (nothing yet)")}
 

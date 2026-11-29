@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CardDecisionInput, LearningStatus, MarketingAgentKey, MarketingMessageDto, MarketingStateDto } from "@catgpt/types";
+import type { CardDecisionInput, LearningStatus, MarketingAgentKey, MarketingMessageDto, MarketingStateDto, PerformanceDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const KEY = "marketing-agents";
@@ -53,3 +53,23 @@ export const useDeleteLearning = () => {
   const refresh = useRefresh();
   return useMutation({ mutationFn: (id: string) => apiFetch<void>(`/marketing-agents/learnings/${id}`, { method: "DELETE" }), onSuccess: refresh });
 };
+
+export const usePerformance = (brandId: string | null) =>
+  useQuery({
+    queryKey: [KEY, "performance", brandId],
+    enabled: !!brandId,
+    queryFn: () => apiFetch<PerformanceDto>(`/marketing-agents/performance?brandId=${encodeURIComponent(brandId!)}`),
+  });
+
+export const useRefreshPerformance = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (brandId: string) => apiFetch<PerformanceDto>("/marketing-agents/performance/refresh", { method: "POST", json: { brandId } }),
+    onSuccess: (d, brandId) => qc.setQueryData([KEY, "performance", brandId], d),
+  });
+};
+
+export const useMarkPosted = () =>
+  useMutation({
+    mutationFn: ({ id, mediaId }: { id: string; mediaId: string }) => apiFetch<MarketingMessageDto>(`/marketing-agents/messages/${id}/posted`, { method: "POST", json: { mediaId } }),
+  });

@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { cardDecisionSchema, learningUpdateSchema, marketingChatSchema, marketingRuleSchema, type MarketingStreamEvent } from "@catgpt/types";
+import { cardDecisionSchema, learningUpdateSchema, markPostedSchema, marketingChatSchema, marketingRuleSchema, type MarketingStreamEvent } from "@catgpt/types";
 import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
-import { addRule, decideCard, deleteLearning, deleteRule, getState, getThread, runChat, updateLearning } from "../services/marketing-agents/service.js";
+import { getPerformance, markPosted, refreshPerformance } from "../services/marketing-agents/performance.js";
+import { addRule, decideCard, deleteLearning, deleteRule, getState, getThread, runChat, toMessageDto, updateLearning } from "../services/marketing-agents/service.js";
 
 const brandQuery = z.object({ brandId: z.string().min(1) });
 
@@ -52,6 +53,18 @@ export async function marketingAgentRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>("/marketing-agents/messages/:id/decision", async (req) =>
     decideCard(req.userId, req.params.id, parseBody(cardDecisionSchema, req.body)),
+  );
+
+  /** Real post numbers (day 1 / day 7), competitor benchmarks, forecasts and the prediction track record. */
+  app.get("/marketing-agents/performance", async (req) => getPerformance(req.userId, parseBody(brandQuery, req.query).brandId));
+
+  app.post("/marketing-agents/performance/refresh", { config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (req) =>
+    refreshPerformance(req.userId, parseBody(brandQuery, req.body).brandId),
+  );
+
+  /** Links a generated draft to the Instagram post it became, so its prediction is scored. */
+  app.post<{ Params: { id: string } }>("/marketing-agents/messages/:id/posted", async (req) =>
+    toMessageDto(await markPosted(req.userId, req.params.id, parseBody(markPostedSchema, req.body).mediaId)),
   );
 
   app.post("/marketing-agents/rules", async (req, reply) => {

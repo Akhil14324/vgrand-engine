@@ -129,7 +129,7 @@ export function AgentChat({ brandId, agent, threads }: { brandId: string; agent:
                   {m.guardNotes.map((n) => (
                     <p key={n} className="mt-2 flex gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-violet-600" />{n}</p>
                   ))}
-                  {m.card && <PredictionCard messageId={m.id} card={m.card} onChanged={replace} />}
+                  {m.card && <PredictionCard brandId={brandId} messageId={m.id} card={m.card} onChanged={replace} />}
                 </>
               )}
             </AgentBubble>

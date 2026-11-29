@@ -3,12 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Circle, Loader2, Octagon, Play, ShieldAlert, ShieldCheck, Sparkles, XCircle } from "lucide-react";
-import { reelPipelineSteps, type MarketingMessageDto, type PredictionCardDto } from "@catgpt/types";
+import { MARKETING_AGENTS, reelPipelineSteps, type MarketingMessageDto, type PredictionCardDto } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
-import { useCardDecision } from "@/lib/marketing-agents-hooks";
+import { useCardDecision, useMarkPosted, usePerformance } from "@/lib/marketing-agents-hooks";
 import { useReel } from "@/lib/shorts-reel-hooks";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +19,7 @@ const CONF: Record<string, string> = { low: "bg-amber-500/15 text-amber-700 dark
 const fmt = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(Math.round(n)));
 
 /** The heads-up before anything is generated: prediction, review, and Generate / Stop. */
-export function PredictionCard({ messageId, card, onChanged }: { messageId: string; card: PredictionCardDto; onChanged: (m: MarketingMessageDto) => void }) {
+export function PredictionCard({ brandId, messageId, card, onChanged }: { brandId: string; messageId: string; card: PredictionCardDto; onChanged: (m: MarketingMessageDto) => void }) {
   const decide = useCardDecision();
   const [stopping, setStopping] = useState(false);
   const [reason, setReason] = useState("");
@@ -65,6 +66,8 @@ export function PredictionCard({ messageId, card, onChanged }: { messageId: stri
           </div>
         )}
 
+        {card.forecastNote && <p className="text-xs text-muted-foreground">{card.forecastNote}</p>}
+
         {card.risks.length > 0 && (
           <ul className="space-y-1 text-xs text-muted-foreground">
             {card.risks.map((r) => (
@@ -76,7 +79,7 @@ export function PredictionCard({ messageId, card, onChanged }: { messageId: stri
         <div className={cn("flex gap-2 rounded-xl p-2 text-xs", card.review.pass ? "bg-emerald-500/10" : "bg-red-500/10")}>
           {card.review.pass ? <ShieldCheck className="size-4 shrink-0 text-emerald-600" /> : <ShieldAlert className="size-4 shrink-0 text-red-600" />}
           <div>
-            <span className="font-semibold">Satya (Reviewer): {card.review.pass ? "Pass" : "Fail"}</span>
+            <span className="font-semibold">{MARKETING_AGENTS.reviewer.name} (Reviewer): {card.review.pass ? "Pass" : "Fail"}</span>
             {card.review.by === "code" && <span className="text-muted-foreground"> · hard rules</span>}
             {card.review.reasons.map((r) => <div key={r}>{r}</div>)}
           </div>
@@ -118,6 +121,7 @@ export function PredictionCard({ messageId, card, onChanged }: { messageId: stri
         )}
 
         {card.state === "generating" && card.reelId && <ReelProgress reelId={card.reelId} />}
+        {card.state === "generating" && <Posted brandId={brandId} messageId={messageId} card={card} onChanged={onChanged} />}
       </div>
     </div>
   );
@@ -161,6 +165,52 @@ function ReelProgress({ reelId }: { reelId: string }) {
         <video src={r.fileUrl} poster={r.thumbUrl ?? undefined} controls playsInline className="mx-auto aspect-[9/16] max-h-96 rounded-lg bg-black" />
       )}
       {r.status === "completed" && <p className="text-xs text-muted-foreground">Not posted. Review it, then post when you approve.</p>}
+    </div>
+  );
+}
+
+const VERDICT: Record<string, string> = { within: "text-emerald-700 dark:text-emerald-300", above: "text-sky-700 dark:text-sky-300", below: "text-red-700 dark:text-red-300" };
+
+/** After posting: link the Instagram post, then see the prediction scored at day 1 and day 7. */
+function Posted({ brandId, messageId, card, onChanged }: { brandId: string; messageId: string; card: PredictionCardDto; onChanged: (m: MarketingMessageDto) => void }) {
+  const perf = usePerformance(card.postedMediaId ? null : brandId);
+  const mark = useMarkPosted();
+  if (!card.postedMediaId) {
+    const posts = perf.data?.posts ?? [];
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed p-2 text-xs">
+        <span className="font-semibold">Posted it?</span>
+        <Select
+          className="h-8 w-auto max-w-64 text-xs"
+          value=""
+          disabled={mark.isPending || !posts.length}
+          onChange={(e) => e.target.value && mark.mutate({ id: messageId, mediaId: e.target.value }, { onSuccess: onChanged, onError: (err) => toast.error(err instanceof ApiRequestError ? err.message : "Could not save") })}
+          aria-label="Which Instagram post is this?"
+        >
+          <option value="">{posts.length ? "Pick the Instagram post" : "Posts appear here after a day"}</option>
+          {posts.map((p) => <option key={p.mediaId} value={p.mediaId}>{(p.caption || "(no caption)").slice(0, 50)}</option>)}
+        </Select>
+        <span className="text-muted-foreground">so its prediction is scored at day 1 and day 7.</span>
+      </div>
+    );
+  }
+  const o = card.outcome;
+  return (
+    <div className="space-y-1 rounded-xl border p-2 text-xs">
+      <div className="font-semibold">Prediction vs reality</div>
+      {!o?.d1 && !o?.d7 && <p className="text-muted-foreground">Linked. Day-1 numbers arrive once the post is a day old.</p>}
+      {(["d1", "d7"] as const).map((k) =>
+        o?.[k]?.length ? (
+          <div key={k}>
+            <span className="text-muted-foreground">{k === "d1" ? "Day 1" : "Day 7"}: </span>
+            {o[k]!.map((l) => (
+              <span key={l.metric} className={cn("mr-2", VERDICT[l.verdict])}>
+                {l.metric} {fmt(l.actual)} ({l.verdict === "within" ? "in range" : l.verdict} {fmt(l.low)}–{fmt(l.high)})
+              </span>
+            ))}
+          </div>
+        ) : null,
+      )}
     </div>
   );
 }

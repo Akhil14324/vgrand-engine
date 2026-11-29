@@ -1,8 +1,10 @@
 import { prisma, type MarketingMessage } from "@catgpt/db";
 import {
+  MARKETING_AGENTS,
   MARKETING_HARD_RULES,
   REEL_LANGUAGE_CODES,
   SUGGESTED_RULES,
+  spendStatus,
   createReelSchema,
   extractBlock,
   guardPrices,
@@ -16,6 +18,7 @@ import {
   type MarketingAgentKey,
   type MarketingAgentStatusDto,
   type MarketingChatInput,
+  type MarketingSpendDto,
   type MarketingMessageDto,
   type MarketingStateDto,
   type MarketingStreamEvent,
@@ -24,16 +27,18 @@ import {
   type ReviewVerdict,
   type WebSourceDto,
 } from "@catgpt/types";
+import { env } from "../../env.js";
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { crmBrand } from "../crm/service.js";
 import { createReel } from "../shorts/reel-service.js";
 import { stageLabel } from "../crm/logic.js";
 import { agentProvider, jsonCall, providerLabel, streamAgent, type AgentTurn } from "./llm.js";
 import { buildSystemPrompt, type AgentContext } from "./prompts.js";
+import { forecastForBrand, performanceContext } from "./performance.js";
 
 /* --------------------------------- shapes --------------------------------- */
 
-function toMessageDto(m: MarketingMessage): MarketingMessageDto {
+export function toMessageDto(m: MarketingMessage): MarketingMessageDto {
   return {
     id: m.id,
     role: m.role === "user" ? "user" : "agent",
@@ -75,13 +80,29 @@ function agentStatuses(): MarketingAgentStatusDto[] {
   ];
 }
 
+/** This calendar month's AI-tools spend (India time) for the brand: agent chats + reels. */
+export async function monthSpend(brandId: string, now = new Date()): Promise<MarketingSpendDto> {
+  const ist = new Date(now.getTime() + 5.5 * 3600_000);
+  const month = ist.toISOString().slice(0, 7);
+  const start = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 5.5 * 3600_000);
+  const [agents, reels] = await Promise.all([
+    prisma.marketingMessage.aggregate({ where: { thread: { brandId }, createdAt: { gte: start } }, _sum: { costUsd: true } }),
+    prisma.shortsReel.aggregate({ where: { brandId, createdAt: { gte: start } }, _sum: { costUsd: true } }),
+  ]);
+  const s = spendStatus({ month, agentsUsd: agents._sum.costUsd ?? 0, reelsUsd: reels._sum.costUsd ?? 0, usdInr: env.USD_INR_RATE, budgetInr: env.AI_TOOLS_BUDGET_INR });
+  const notes = [`Converted at ₹${env.USD_INR_RATE} per $ (USD_INR_RATE).`, "Counts agent chats on Claude and Reel Studio's paid calls. OpenAI chat fallback and WhatsApp message fees are not included."];
+  if (s.over) notes.unshift(`Over the ₹${s.budgetInr.toLocaleString("en-IN")} monthly budget. Nothing is blocked; review what's using it.`);
+  return { ...s, notes };
+}
+
 export async function getState(userId: string, brandId: string): Promise<MarketingStateDto> {
   const brand = await crmBrand(userId, brandId);
-  const [rules, learnings, decisions, threads] = await Promise.all([
+  const [rules, learnings, decisions, threads, spend] = await Promise.all([
     prisma.marketingRule.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
     prisma.marketingLearning.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 200 }),
     prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 60 }),
     prisma.marketingThread.findMany({ where: { brandId, userId }, orderBy: { updatedAt: "desc" }, take: 50 }),
+    monthSpend(brandId),
   ]);
   return {
     brandId,
@@ -103,6 +124,7 @@ export async function getState(userId: string, brandId: string): Promise<Marketi
     })),
     decisions: decisions.map((d) => ({ id: d.id, agent: d.agent as MarketingAgentKey, action: d.action, reason: d.reason, createdAt: iso(d.createdAt) })),
     threads: threads.map((t) => ({ id: t.id, agent: t.agent as MarketingAgentKey, title: t.title, updatedAt: iso(t.updatedAt) })),
+    spend,
   };
 }
 
@@ -168,12 +190,13 @@ async function crmSnapshot(brandId: string): Promise<string | null> {
 }
 
 async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<AgentContext> {
-  const [brand, rules, learnings, decisions, crm] = await Promise.all([
+  const [brand, rules, learnings, decisions, crm, performance] = await Promise.all([
     prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, summary: true } }),
     prisma.marketingRule.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
     prisma.marketingLearning.findMany({ where: { brandId, status: { not: "rejected" } }, orderBy: { updatedAt: "desc" }, take: 40 }),
     prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 12 }),
     agent === "analyst" || agent === "ads" ? crmSnapshot(brandId) : Promise.resolve(null),
+    performanceContext(brandId).catch(() => null),
   ]);
   return {
     brandName: brand.name,
@@ -182,6 +205,7 @@ async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<
     learnings: learnings.map((l) => ({ agent: l.agent, text: l.text, evidence: l.evidence, confidence: l.confidence, status: l.status })),
     decisions: decisions.map((d) => ({ agent: d.agent, action: d.action, reason: d.reason, at: d.createdAt.toISOString().slice(0, 10) })),
     crm,
+    performance,
     today: new Date().toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Kolkata" }),
     webSearch: agent === "analyst" && agentProvider() === "claude",
   };
@@ -203,21 +227,21 @@ const REVIEW_SCHEMA = {
 };
 
 /** Code guard first (can't be argued with), then the reviewer model. */
-export async function reviewCard(card: PredictionCard, ownerRules: string[]): Promise<ReviewVerdict> {
+export async function reviewCard(card: PredictionCard, ownerRules: string[]): Promise<ReviewVerdict & { costUsd: number }> {
   const byCode = reviewBriefByCode(card);
-  if (!byCode.pass) return byCode;
+  if (!byCode.pass) return { ...byCode, costUsd: 0 };
   try {
-    const raw = await jsonCall(
-      `You are Satya, a strict marketing reviewer. Check a draft brief against these rules and fail it on any break.\nHARD RULES:\n${MARKETING_HARD_RULES.join("\n")}\nBRAND RULES:\n${ownerRules.join("\n") || "(none)"}\nReturn pass=false with one short reason per break. Do not rewrite the brief.`,
+    const { value: raw, costUsd } = await jsonCall(
+      `You are ${MARKETING_AGENTS.reviewer.name}, a strict marketing reviewer. Check a draft brief against these rules and fail it on any break.\nHARD RULES:\n${MARKETING_HARD_RULES.join("\n")}\nBRAND RULES:\n${ownerRules.join("\n") || "(none)"}\nReturn pass=false with one short reason per break. Do not rewrite the brief.`,
       JSON.stringify({ title: card.title, why: card.why, brief: card.brief.topic }),
       REVIEW_SCHEMA,
     );
     const r = raw as { pass?: unknown; reasons?: unknown } | null;
-    if (!r || typeof r.pass !== "boolean") return byCode;
+    if (!r || typeof r.pass !== "boolean") return { ...byCode, costUsd };
     const reasons = Array.isArray(r.reasons) ? r.reasons.filter((x): x is string => typeof x === "string").slice(0, 6) : [];
-    return { pass: r.pass, reasons: r.pass ? [] : reasons, by: "reviewer" };
+    return { pass: r.pass, reasons: r.pass ? [] : reasons, by: "reviewer", costUsd };
   } catch {
-    return byCode;
+    return { ...byCode, costUsd: 0 };
   }
 }
 
@@ -265,6 +289,7 @@ export async function runChat(userId: string, input: MarketingChatInput, send: (
     );
 
     // Pull structured blocks out of the visible answer.
+    let cost = reply.costUsd;
     const withCard = extractBlock(reply.text, "prediction");
     const withLearning = extractBlock(withCard.text, "learning");
     const guarded = guardPrices(withLearning.text);
@@ -274,9 +299,24 @@ export async function runChat(userId: string, input: MarketingChatInput, send: (
     if (withCard.json && input.agent === "content") {
       const parsed = predictionCardSchema.safeParse(withCard.json);
       if (parsed.success) {
-        send({ type: "status", text: "Satya is reviewing the draft..." });
-        const review = await reviewCard(parsed.data, ctx.ownerRules);
-        card = { ...parsed.data, state: "proposed", review, reelId: null, stopReason: null };
+        send({ type: "status", text: `${MARKETING_AGENTS.reviewer.name} is reviewing the draft...` });
+        const { costUsd: reviewCost, ...review } = await reviewCard(parsed.data, ctx.ownerRules);
+        cost += reviewCost;
+        // Numbers come from the brand's real post history when there is enough of it; the model's guesses only fill gaps.
+        const forecast = await forecastForBrand(input.brandId, parsed.data.format === "reel").catch(() => null);
+        const fromData = forecast?.predictions.length ? forecast : null;
+        card = {
+          ...parsed.data,
+          predictions: fromData ? fromData.predictions : parsed.data.predictions,
+          confidence: fromData ? fromData.confidence : "low",
+          forecastNote: forecast?.summary ?? null,
+          state: "proposed",
+          review,
+          reelId: null,
+          stopReason: null,
+          postedMediaId: null,
+          outcome: null,
+        };
         await logDecision(input.brandId, "content", "prediction", `Proposed ${parsed.data.format} "${parsed.data.title}" (confidence ${parsed.data.confidence}); reviewer ${review.pass ? "passed" : "failed"} it`, userId, { messageId: agentMsg.id, predictions: parsed.data.predictions });
       } else {
         guardNotes.push("The agent's prediction card was malformed, so it was not shown. Ask it to try again.");
@@ -296,7 +336,7 @@ export async function runChat(userId: string, input: MarketingChatInput, send: (
 
     const done = await prisma.marketingMessage.update({
       where: { id: agentMsg.id },
-      data: { text: guarded.text, thoughts: reply.thoughts, status: "done", sources: reply.sources as object[], card: card ? (card as unknown as object) : undefined, guardNotes },
+      data: { text: guarded.text, thoughts: reply.thoughts, status: "done", costUsd: cost, sources: reply.sources as object[], card: card ? (card as unknown as object) : undefined, guardNotes },
     });
     send({ type: "done", message: toMessageDto(done) });
   } catch (err) {

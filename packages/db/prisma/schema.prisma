@@ -1502,6 +1502,13 @@ model WhatsappNumber {
   handoffKeywords String[]
   /// Sent when the bot hands over or nobody is free.
   handoffMessage  String              @default("") @db.Text
+  /// Brokers alerted about new leads, international digits. Round-robin via alertCursor.
+  brokerPhones    String[]
+  /// Approved template used when a broker hasn't messaged this number in 24 h. Body: {{1}} lead name, {{2}} lead phone, {{3}} details.
+  alertTemplate   String              @default("")
+  /// Minutes to wait for a call before the follow-up alert.
+  followUpMinutes Int                 @default(15)
+  alertCursor     Int                 @default(0)
   contacts        WhatsappContact[]
   messages        WhatsappMessage[]
   templates       WhatsappTemplate[]
@@ -1519,8 +1526,12 @@ model WhatsappContact {
   /// Phone in international digits only (WhatsApp "wa_id"), e.g. 919876543210.
   waId          String
   name          String?
-  /// "lead" (enquired) | "buyer" (already bought, gets project updates)
+  /// "lead" (enquired) | "buyer" (already bought, gets project updates) | "staff" (a broker: no bot, no CRM lead)
   kind          String                       @default("lead")
+  /// Broker this lead was assigned to, and when they (and the follow-up) were alerted.
+  brokerPhone   String?
+  alertedAt     DateTime?
+  followUpAt    DateTime?
   /// "new" | "engaged" | "qualified" | "site_visit" | "won" | "lost"
   stage         String                       @default("new")
   tags          String[]
@@ -1736,6 +1747,8 @@ model MarketingMessage {
   /// Prediction card (+ state, review, reelId) when the content agent proposes a draft.
   card       Json?
   guardNotes Json            @default("[]")
+  /// Model spend for this turn (answer + review), USD at list price.
+  costUsd    Float           @default(0)
   createdAt  DateTime        @default(now())
 
   @@index([threadId, createdAt])
@@ -1786,4 +1799,33 @@ model MarketingDecision {
   createdAt DateTime @default(now())
 
   @@index([brandId, createdAt(sort: Desc)])
+}
+
+/// One Instagram post's numbers at a point in its life: day 1, day 7, or (for posts first seen when older) lifetime.
+/// Own posts carry insights (reach, views, saves, shares); competitors only public likes and comments.
+model IgSnapshot {
+  id        String   @id @default(uuid())
+  /// Same key as InstagramSetup.scopeKey (user:<id> | ws:<id>).
+  scopeKey  String
+  handle    String
+  own       Boolean
+  mediaId   String
+  permalink String?
+  caption   String   @default("") @db.Text
+  isReel    Boolean
+  postedAt  DateTime?
+  /// d1 | d7 | lifetime
+  kind      String
+  ageHours  Float
+  followers Int?
+  reach     Int?
+  views     Int?
+  saves     Int?
+  shares    Int?
+  likes     Int?
+  comments  Int?
+  takenAt   DateTime @default(now())
+
+  @@unique([scopeKey, mediaId, kind])
+  @@index([scopeKey, own, isReel])
 }

@@ -153,6 +153,10 @@ const envSchema = z.object({
   ANTHROPIC_MODEL: opt(z.string().min(1)),
   /** Marketing Agents chat model (Claude, uses ANTHROPIC_API_KEY). Defaults to claude-opus-5-5. */
   MARKETING_AGENT_MODEL: opt(z.string().min(1)),
+  /** Monthly AI-tools budget (agents + reels) in rupees; going over raises a flag, never a cap. */
+  AI_TOOLS_BUDGET_INR: z.coerce.number().positive().default(20000),
+  /** Rupees per US dollar used to convert tracked AI spend. Set it to today's rate. */
+  USD_INR_RATE: z.coerce.number().positive().default(88),
   PEXELS_API_KEY: opt(z.string().min(1)),
   PIXABAY_API_KEY: opt(z.string().min(1)),
   YOUTUBE_API_KEY: opt(z.string().min(1)),

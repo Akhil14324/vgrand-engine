@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OutcomeLine } from "./ig-performance";
 
 /**
  * Marketing Agents: five specialised AI roles that work inside one brand.
@@ -26,7 +27,7 @@ export interface MarketingAgentProfile {
 export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> = {
   analyst: {
     key: "analyst",
-    name: "Vikram",
+    name: "Chaitanya",
     role: "Analyst",
     tagline: "Numbers first. Says 'not enough data' instead of guessing.",
     personality: "Blunt, numbers-first, sceptical. Never counts likes or views as results.",
@@ -47,7 +48,7 @@ export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> 
   },
   content: {
     key: "content",
-    name: "Kavya",
+    name: "Sahithi",
     role: "Content",
     tagline: "Predicts first. Generates only after your yes.",
     personality: "Warm, plain-spoken Telugu and English. No hype, no fake claims.",
@@ -67,7 +68,7 @@ export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> 
   },
   ads: {
     key: "ads",
-    name: "Ravi",
+    name: "Vijay",
     role: "Ads",
     tagline: "Advice only for now. Can pause, never raise a budget.",
     personality: "Cautious, evidence-first. Leans to pausing over spending.",
@@ -87,7 +88,7 @@ export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> 
   },
   lead: {
     key: "lead",
-    name: "Priya",
+    name: "Sneha",
     role: "Lead replies",
     tagline: "Polite, short, honest that she is an AI assistant.",
     personality: "Respectful and brief. Always says she is the AI assistant for the brand.",
@@ -107,7 +108,7 @@ export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> 
   },
   reviewer: {
     key: "reviewer",
-    name: "Satya",
+    name: "Nischal",
     role: "Reviewer",
     tagline: "Strict. Rejects with a reason, never rewrites.",
     personality: "Sceptical and exact. No politeness bias.",
@@ -230,6 +231,11 @@ export interface PredictionCardDto extends PredictionCard {
   review: ReviewVerdict;
   reelId: string | null;
   stopReason: string | null;
+  /** How the numbers were made, e.g. "Based on your last 12 reels at day 7". */
+  forecastNote?: string | null;
+  /** The Instagram post this draft became (set by the owner), and how the prediction scored. */
+  postedMediaId?: string | null;
+  outcome?: { d1?: OutcomeLine[]; d7?: OutcomeLine[] } | null;
 }
 
 /* --------------------------------- chat ---------------------------------- */
@@ -279,6 +285,7 @@ export interface MarketingStateDto {
   learnings: MarketingLearningDto[];
   decisions: MarketingDecisionDto[];
   threads: MarketingThreadDto[];
+  spend: MarketingSpendDto;
 }
 
 /** One NDJSON line of the chat stream. */
@@ -309,6 +316,8 @@ export const marketingRuleSchema = z.object({
   brandId: z.string().min(1),
   text: z.string().trim().min(3).max(400),
 });
+
+export const markPostedSchema = z.object({ mediaId: z.string().trim().min(1).max(64) });
 
 export const learningUpdateSchema = z.object({
   status: z.enum(LEARNING_STATUSES),
@@ -386,4 +395,36 @@ export const proposedLearningSchema = z.object({
 export function threadTitle(message: string): string {
   const one = message.replace(/\s+/g, " ").trim();
   return one.length > 60 ? `${one.slice(0, 57)}...` : one;
+}
+
+/* --------------------------------- budget -------------------------------- */
+
+export interface MarketingSpendDto {
+  month: string;
+  budgetInr: number;
+  usdInr: number;
+  agentsInr: number;
+  reelsInr: number;
+  totalInr: number;
+  /** 0-100+, share of the budget used. */
+  pct: number;
+  over: boolean;
+  notes: string[];
+}
+
+/** Monthly AI-tools spend against the budget. No cap: going over only raises a flag. */
+export function spendStatus(input: { month: string; agentsUsd: number; reelsUsd: number; usdInr: number; budgetInr: number }): Omit<MarketingSpendDto, "notes"> {
+  const agentsInr = Math.round(input.agentsUsd * input.usdInr);
+  const reelsInr = Math.round(input.reelsUsd * input.usdInr);
+  const totalInr = agentsInr + reelsInr;
+  return {
+    month: input.month,
+    budgetInr: input.budgetInr,
+    usdInr: input.usdInr,
+    agentsInr,
+    reelsInr,
+    totalInr,
+    pct: input.budgetInr > 0 ? Math.round((totalInr / input.budgetInr) * 100) : 0,
+    over: totalInr > input.budgetInr,
+  };
 }

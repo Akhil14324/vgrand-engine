@@ -42,6 +42,27 @@ export interface AgentReply {
   text: string;
   thoughts: string;
   sources: WebSourceDto[];
+  /** List-price spend for this call; 0 when the model's price isn't known (OpenAI here). */
+  costUsd: number;
+}
+
+/** USD per million tokens (input, output) at Anthropic list price. Web search: $10 per 1,000 searches. */
+const PRICE: Record<string, [number, number]> = {
+  "claude-opus-5-5": [4, 20],
+  "claude-opus-5": [5, 25],
+  "claude-sonnet-5-5": [2, 10],
+  "claude-haiku-5-5": [0.1, 0.5],
+  "claude-fable-5-2": [8, 40],
+};
+
+export function claudeCostUsd(
+  model: string,
+  u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; server_tool_use?: { web_search_requests?: number } | null },
+): number {
+  const p = PRICE[model];
+  if (!p) return 0;
+  const input = u.input_tokens + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1;
+  return (input * p[0] + u.output_tokens * p[1]) / 1e6 + (u.server_tool_use?.web_search_requests ?? 0) * 0.01;
 }
 
 export class AgentModelError extends Error {}
@@ -80,6 +101,7 @@ async function streamClaude(opts: { system: string; history: AgentTurn[]; webSea
 
   let text = "";
   let thoughts = "";
+  let costUsd = 0;
   const sources = new Map<string, WebSourceDto>();
 
   // A long search turn can pause; resume it by sending the partial assistant turn back (max 3 rounds).
@@ -121,13 +143,14 @@ async function streamClaude(opts: { system: string; history: AgentTurn[]; webSea
     }
 
     const final = await stream.finalMessage();
+    costUsd += claudeCostUsd(model, final.usage);
     if (final.stop_reason === "refusal") throw new AgentModelError("The model declined this request. Try rephrasing it.");
     if (final.stop_reason !== "pause_turn") break;
     messages.push({ role: "assistant", content: final.content });
   }
 
   if (!text.trim()) throw new AgentModelError("The model returned an empty answer.");
-  return { text, thoughts, sources: [...sources.values()] };
+  return { text, thoughts, sources: [...sources.values()], costUsd };
 }
 
 async function streamOpenAi(opts: { system: string; history: AgentTurn[] }, h: StreamHandlers): Promise<AgentReply> {
@@ -168,11 +191,11 @@ async function streamOpenAi(opts: { system: string; history: AgentTurn[] }, h: S
     }
   }
   if (!text.trim()) throw new AgentModelError("The model returned an empty answer.");
-  return { text, thoughts, sources: [] };
+  return { text, thoughts, sources: [], costUsd: 0 };
 }
 
-/** One small JSON-returning call (used by the reviewer). Returns null when no model is configured. */
-export async function jsonCall(system: string, user: string, schema: Record<string, unknown>): Promise<unknown | null> {
+/** One small JSON-returning call (used by the reviewer). value is null when no model is configured. */
+export async function jsonCall(system: string, user: string, schema: Record<string, unknown>): Promise<{ value: unknown | null; costUsd: number }> {
   const p = agentProvider();
   if (p === "claude") {
     const model = env.MARKETING_AGENT_MODEL;
@@ -184,12 +207,13 @@ export async function jsonCall(system: string, user: string, schema: Record<stri
       messages: [{ role: "user", content: user }],
       ...claudeExtras(model),
     });
-    if (msg.stop_reason === "refusal") return null;
+    const costUsd = claudeCostUsd(model, msg.usage);
+    if (msg.stop_reason === "refusal") return { value: null, costUsd };
     const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     try {
-      return JSON.parse(text);
+      return { value: JSON.parse(text), costUsd };
     } catch {
-      return null;
+      return { value: null, costUsd };
     }
   }
   if (p === "openai") {
@@ -202,10 +226,10 @@ export async function jsonCall(system: string, user: string, schema: Record<stri
       ],
     });
     try {
-      return JSON.parse(r.choices[0]?.message?.content ?? "null");
+      return { value: JSON.parse(r.choices[0]?.message?.content ?? "null"), costUsd: 0 };
     } catch {
-      return null;
+      return { value: null, costUsd: 0 };
     }
   }
-  return null;
+  return { value: null, costUsd: 0 };
 }
