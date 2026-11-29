@@ -85,3 +85,39 @@ export const SOCIAL_CHANNEL = "catgpt-social";
 export function openSocialConnectPopup(): Window | null {
   return window.open("about:blank", SOCIAL_CONNECT_WINDOW, "popup=yes,width=560,height=700");
 }
+
+/**
+ * POST that reads an NDJSON response line by line (used for streamed agent
+ * turns). Errors before the stream opens arrive as normal JSON errors.
+ */
+export async function apiStream<E>(path: string, json: unknown, onEvent: (e: E) => void, signal?: AbortSignal): Promise<void> {
+  const token = tokenGetter ? await tokenGetter() : null;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_URL}${path}`, { method: "POST", headers, body: JSON.stringify(json), signal });
+  if (!res.ok || !res.body) {
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const data = (await res.json()) as { message?: string };
+      if (data.message) message = data.message;
+    } catch {
+      // keep default message
+    }
+    throw new ApiRequestError(res.status, message);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) onEvent(JSON.parse(line) as E);
+    }
+  }
+  if (buf.trim()) onEvent(JSON.parse(buf) as E);
+}

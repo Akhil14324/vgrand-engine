@@ -1,0 +1,374 @@
+import { prisma, type MarketingMessage } from "@catgpt/db";
+import {
+  MARKETING_HARD_RULES,
+  REEL_LANGUAGE_CODES,
+  SUGGESTED_RULES,
+  createReelSchema,
+  extractBlock,
+  guardPrices,
+  predictionCardSchema,
+  proposedLearningSchema,
+  reviewBriefByCode,
+  threadTitle,
+  type CardDecisionInput,
+  type Confidence,
+  type LearningStatus,
+  type MarketingAgentKey,
+  type MarketingAgentStatusDto,
+  type MarketingChatInput,
+  type MarketingMessageDto,
+  type MarketingStateDto,
+  type MarketingStreamEvent,
+  type PredictionCard,
+  type PredictionCardDto,
+  type ReviewVerdict,
+  type WebSourceDto,
+} from "@catgpt/types";
+import { badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { crmBrand } from "../crm/service.js";
+import { createReel } from "../shorts/reel-service.js";
+import { stageLabel } from "../crm/logic.js";
+import { agentProvider, jsonCall, providerLabel, streamAgent, type AgentTurn } from "./llm.js";
+import { buildSystemPrompt, type AgentContext } from "./prompts.js";
+
+/* --------------------------------- shapes --------------------------------- */
+
+function toMessageDto(m: MarketingMessage): MarketingMessageDto {
+  return {
+    id: m.id,
+    role: m.role === "user" ? "user" : "agent",
+    agent: m.agent as MarketingAgentKey,
+    text: m.text,
+    thoughts: m.thoughts,
+    status: m.status as MarketingMessageDto["status"],
+    error: m.error,
+    sources: (m.sources as unknown as WebSourceDto[]) ?? [],
+    card: (m.card as unknown as PredictionCardDto | null) ?? null,
+    guardNotes: (m.guardNotes as unknown as string[]) ?? [],
+    createdAt: m.createdAt.toISOString(),
+  };
+}
+
+const iso = (d: Date) => d.toISOString();
+
+/* --------------------------------- state ---------------------------------- */
+
+function agentStatuses(): MarketingAgentStatusDto[] {
+  const provider = agentProvider();
+  const noModel = "No AI model configured on the server (set ANTHROPIC_API_KEY)";
+  const base = (key: MarketingAgentKey, notes: string[]): MarketingAgentStatusDto => ({
+    key,
+    ready: !!provider,
+    label: provider ? "Ready" : "Needs setup",
+    notes: provider ? notes : [noModel, ...notes],
+  });
+  return [
+    base("analyst", [
+      provider === "claude" ? "Live web search: on" : "Live web search needs Claude (ANTHROPIC_API_KEY)",
+      "CRM leads: connected",
+      "Meta Ads data: not connected yet",
+    ]),
+    base("content", ["Predicts first, generates only after your yes", "Generation runs through Reel Studio"]),
+    { ...base("ads", ["Meta Ads data: not connected yet, so advice is from your inputs and outside benchmarks"]), label: provider ? "Advice only" : "Needs setup" },
+    base("lead", ["Drafts replies here for you to review", "Live WhatsApp replies run on the WhatsApp bot"]),
+    base("reviewer", ["Hard rules checked in code on every draft", "Reviews every prediction card"]),
+  ];
+}
+
+export async function getState(userId: string, brandId: string): Promise<MarketingStateDto> {
+  const brand = await crmBrand(userId, brandId);
+  const [rules, learnings, decisions, threads] = await Promise.all([
+    prisma.marketingRule.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
+    prisma.marketingLearning.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 200 }),
+    prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 60 }),
+    prisma.marketingThread.findMany({ where: { brandId, userId }, orderBy: { updatedAt: "desc" }, take: 50 }),
+  ]);
+  return {
+    brandId,
+    canManage: brand.canManage,
+    provider: providerLabel(),
+    agents: agentStatuses(),
+    rules: rules.map((r) => ({ id: r.id, text: r.text, createdAt: iso(r.createdAt) })),
+    hardRules: MARKETING_HARD_RULES,
+    suggestedRules: rules.length ? [] : SUGGESTED_RULES,
+    learnings: learnings.map((l) => ({
+      id: l.id,
+      agent: l.agent as MarketingAgentKey,
+      text: l.text,
+      evidence: l.evidence,
+      confidence: l.confidence as Confidence,
+      status: l.status as LearningStatus,
+      source: l.source,
+      createdAt: iso(l.createdAt),
+    })),
+    decisions: decisions.map((d) => ({ id: d.id, agent: d.agent as MarketingAgentKey, action: d.action, reason: d.reason, createdAt: iso(d.createdAt) })),
+    threads: threads.map((t) => ({ id: t.id, agent: t.agent as MarketingAgentKey, title: t.title, updatedAt: iso(t.updatedAt) })),
+  };
+}
+
+export async function getThread(userId: string, threadId: string): Promise<{ id: string; agent: MarketingAgentKey; messages: MarketingMessageDto[] }> {
+  const t = await prisma.marketingThread.findUnique({ where: { id: threadId }, include: { messages: { orderBy: { createdAt: "asc" } } } });
+  if (!t || t.userId !== userId) throw notFound("Chat not found");
+  await crmBrand(userId, t.brandId).catch(() => {
+    throw notFound("Chat not found");
+  });
+  return { id: t.id, agent: t.agent as MarketingAgentKey, messages: t.messages.map(toMessageDto) };
+}
+
+/* -------------------------------- memory ---------------------------------- */
+
+export async function addRule(userId: string, brandId: string, text: string) {
+  await crmBrand(userId, brandId, { manage: true });
+  const r = await prisma.marketingRule.create({ data: { brandId, text, createdById: userId } });
+  await logDecision(brandId, "reviewer", "rule.added", `Owner added a brand rule: ${text}`, userId);
+  return { id: r.id, text: r.text, createdAt: iso(r.createdAt) };
+}
+
+export async function deleteRule(userId: string, id: string) {
+  const r = await prisma.marketingRule.findUnique({ where: { id } });
+  if (!r) throw notFound("Rule not found");
+  await crmBrand(userId, r.brandId, { manage: true });
+  await prisma.marketingRule.delete({ where: { id } });
+  await logDecision(r.brandId, "reviewer", "rule.removed", `Owner removed a brand rule: ${r.text}`, userId);
+}
+
+export async function updateLearning(userId: string, id: string, status: LearningStatus) {
+  const l = await prisma.marketingLearning.findUnique({ where: { id } });
+  if (!l) throw notFound("Learning not found");
+  await crmBrand(userId, l.brandId, { manage: true });
+  await prisma.marketingLearning.update({ where: { id }, data: { status } });
+  await logDecision(l.brandId, l.agent as MarketingAgentKey, `learning.${status}`, `Owner marked "${l.text}" as ${status}`, userId);
+}
+
+export async function deleteLearning(userId: string, id: string) {
+  const l = await prisma.marketingLearning.findUnique({ where: { id } });
+  if (!l) throw notFound("Learning not found");
+  await crmBrand(userId, l.brandId, { manage: true });
+  await prisma.marketingLearning.delete({ where: { id } });
+}
+
+async function logDecision(brandId: string, agent: MarketingAgentKey, action: string, reason: string, userId: string | null, data: object = {}) {
+  await prisma.marketingDecision.create({ data: { brandId, agent, action, reason, userId, data } });
+}
+
+/* --------------------------------- context -------------------------------- */
+
+async function crmSnapshot(brandId: string): Promise<string | null> {
+  const since = new Date(Date.now() - 30 * 86_400_000);
+  const [byStage, bySource, recent] = await Promise.all([
+    prisma.crmLead.groupBy({ by: ["stage"], where: { brandId }, _count: { _all: true } }),
+    prisma.crmLead.groupBy({ by: ["source"], where: { brandId }, _count: { _all: true } }),
+    prisma.crmLead.count({ where: { brandId, createdAt: { gte: since } } }),
+  ]);
+  const total = byStage.reduce((n, s) => n + s._count._all, 0);
+  if (!total) return "No leads in the CRM yet.";
+  const stages = byStage.map((s) => `${stageLabel(s.stage)}: ${s._count._all}`).join(", ");
+  const sources = bySource.map((s) => `${s.source}: ${s._count._all}`).join(", ");
+  return `Total leads: ${total} (${recent} in the last 30 days). By stage: ${stages}. By source: ${sources}.`;
+}
+
+async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<AgentContext> {
+  const [brand, rules, learnings, decisions, crm] = await Promise.all([
+    prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, summary: true } }),
+    prisma.marketingRule.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
+    prisma.marketingLearning.findMany({ where: { brandId, status: { not: "rejected" } }, orderBy: { updatedAt: "desc" }, take: 40 }),
+    prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 12 }),
+    agent === "analyst" || agent === "ads" ? crmSnapshot(brandId) : Promise.resolve(null),
+  ]);
+  return {
+    brandName: brand.name,
+    brandSummary: brand.summary,
+    ownerRules: rules.map((r) => r.text),
+    learnings: learnings.map((l) => ({ agent: l.agent, text: l.text, evidence: l.evidence, confidence: l.confidence, status: l.status })),
+    decisions: decisions.map((d) => ({ agent: d.agent, action: d.action, reason: d.reason, at: d.createdAt.toISOString().slice(0, 10) })),
+    crm,
+    today: new Date().toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Kolkata" }),
+    webSearch: agent === "analyst" && agentProvider() === "claude",
+  };
+}
+
+function historyText(m: MarketingMessage): string {
+  const card = m.card as unknown as PredictionCardDto | null;
+  if (!card) return m.text;
+  return `${m.text}\n\n[Prediction card "${card.title}" - ${card.state}${card.stopReason ? `, stopped because: ${card.stopReason}` : ""}]`;
+}
+
+/* --------------------------------- review --------------------------------- */
+
+const REVIEW_SCHEMA = {
+  type: "object",
+  properties: { pass: { type: "boolean" }, reasons: { type: "array", items: { type: "string" } } },
+  required: ["pass", "reasons"],
+  additionalProperties: false,
+};
+
+/** Code guard first (can't be argued with), then the reviewer model. */
+export async function reviewCard(card: PredictionCard, ownerRules: string[]): Promise<ReviewVerdict> {
+  const byCode = reviewBriefByCode(card);
+  if (!byCode.pass) return byCode;
+  try {
+    const raw = await jsonCall(
+      `You are Satya, a strict marketing reviewer. Check a draft brief against these rules and fail it on any break.\nHARD RULES:\n${MARKETING_HARD_RULES.join("\n")}\nBRAND RULES:\n${ownerRules.join("\n") || "(none)"}\nReturn pass=false with one short reason per break. Do not rewrite the brief.`,
+      JSON.stringify({ title: card.title, why: card.why, brief: card.brief.topic }),
+      REVIEW_SCHEMA,
+    );
+    const r = raw as { pass?: unknown; reasons?: unknown } | null;
+    if (!r || typeof r.pass !== "boolean") return byCode;
+    const reasons = Array.isArray(r.reasons) ? r.reasons.filter((x): x is string => typeof x === "string").slice(0, 6) : [];
+    return { pass: r.pass, reasons: r.pass ? [] : reasons, by: "reviewer" };
+  } catch {
+    return byCode;
+  }
+}
+
+/* ---------------------------------- chat ---------------------------------- */
+
+/**
+ * One turn: saves the owner's message, streams the agent's thoughts and answer,
+ * then guards the answer, extracts a prediction card / learning, and stores it.
+ * Keeps running if the browser disconnects, so the answer is never lost.
+ */
+export async function runChat(userId: string, input: MarketingChatInput, send: (e: MarketingStreamEvent) => void): Promise<void> {
+  await crmBrand(userId, input.brandId);
+  if (!agentProvider()) throw badRequest("No AI model configured on the server. Set ANTHROPIC_API_KEY on the API service.");
+
+  let thread = input.threadId ? await prisma.marketingThread.findUnique({ where: { id: input.threadId } }) : null;
+  if (input.threadId && (!thread || thread.userId !== userId || thread.brandId !== input.brandId)) throw notFound("Chat not found");
+  if (thread && thread.agent !== input.agent) throw badRequest("This chat belongs to another agent");
+  thread ??= await prisma.marketingThread.create({ data: { brandId: input.brandId, userId, agent: input.agent, title: threadTitle(input.message) } });
+
+  const previous = await prisma.marketingMessage.findMany({ where: { threadId: thread.id, status: "done" }, orderBy: { createdAt: "desc" }, take: 16 });
+  const userMsg = await prisma.marketingMessage.create({ data: { threadId: thread.id, role: "user", agent: input.agent, text: input.message } });
+  const agentMsg = await prisma.marketingMessage.create({ data: { threadId: thread.id, role: "agent", agent: input.agent, status: "streaming" } });
+  await prisma.marketingThread.update({ where: { id: thread.id }, data: { updatedAt: new Date() } });
+  send({ type: "start", threadId: thread.id, userMessage: toMessageDto(userMsg), agentMessageId: agentMsg.id });
+
+  const ctx = await buildContext(input.brandId, input.agent);
+  const history: AgentTurn[] = [
+    ...previous.reverse().map((m) => ({ role: m.role === "user" ? ("user" as const) : ("assistant" as const), text: historyText(m) })),
+    { role: "user", text: input.message },
+  ];
+
+  let thoughts = "";
+  try {
+    send({ type: "status", text: "Thinking..." });
+    const reply = await streamAgent(
+      { system: buildSystemPrompt(input.agent, ctx), history, webSearch: ctx.webSearch },
+      {
+        onThought: (d) => {
+          thoughts += d;
+          send({ type: "thought", delta: d });
+        },
+        onAnswer: (d) => send({ type: "answer", delta: d }),
+        onStatus: (t) => send({ type: "status", text: t }),
+      },
+    );
+
+    // Pull structured blocks out of the visible answer.
+    const withCard = extractBlock(reply.text, "prediction");
+    const withLearning = extractBlock(withCard.text, "learning");
+    const guarded = guardPrices(withLearning.text);
+    const guardNotes = [...guarded.notes];
+
+    let card: PredictionCardDto | null = null;
+    if (withCard.json && input.agent === "content") {
+      const parsed = predictionCardSchema.safeParse(withCard.json);
+      if (parsed.success) {
+        send({ type: "status", text: "Satya is reviewing the draft..." });
+        const review = await reviewCard(parsed.data, ctx.ownerRules);
+        card = { ...parsed.data, state: "proposed", review, reelId: null, stopReason: null };
+        await logDecision(input.brandId, "content", "prediction", `Proposed ${parsed.data.format} "${parsed.data.title}" (confidence ${parsed.data.confidence}); reviewer ${review.pass ? "passed" : "failed"} it`, userId, { messageId: agentMsg.id, predictions: parsed.data.predictions });
+      } else {
+        guardNotes.push("The agent's prediction card was malformed, so it was not shown. Ask it to try again.");
+      }
+    }
+
+    if (withLearning.json) {
+      const l = proposedLearningSchema.safeParse(withLearning.json);
+      if (l.success && !guardPrices(l.data.text).notes.length) {
+        await prisma.marketingLearning.create({
+          data: { brandId: input.brandId, agent: input.agent, text: l.data.text, evidence: l.data.evidence, confidence: l.data.confidence, status: "observation", source: "chat" },
+        });
+        guardNotes.push(`Saved to memory as an unconfirmed observation: "${l.data.text}"`);
+      }
+    }
+    if (guarded.notes.length) await logDecision(input.brandId, "reviewer", "guard.price", guarded.notes[0]!, null, { messageId: agentMsg.id });
+
+    const done = await prisma.marketingMessage.update({
+      where: { id: agentMsg.id },
+      data: { text: guarded.text, thoughts: reply.thoughts, status: "done", sources: reply.sources as object[], card: card ? (card as unknown as object) : undefined, guardNotes },
+    });
+    send({ type: "done", message: toMessageDto(done) });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "The agent failed";
+    const failed = await prisma.marketingMessage.update({ where: { id: agentMsg.id }, data: { status: "failed", error: message.slice(0, 500), thoughts } });
+    send({ type: "done", message: toMessageDto(failed) });
+  }
+}
+
+/* ------------------------------ card decisions ----------------------------- */
+
+export async function decideCard(userId: string, messageId: string, input: CardDecisionInput): Promise<MarketingMessageDto> {
+  const msg = await prisma.marketingMessage.findUnique({ where: { id: messageId }, include: { thread: true } });
+  if (!msg || msg.thread.userId !== userId) throw notFound("Draft not found");
+  const brandId = msg.thread.brandId;
+  await crmBrand(userId, brandId);
+  const card = msg.card as unknown as PredictionCardDto | null;
+  if (!card) throw notFound("Draft not found");
+  if (card.state !== "proposed") throw badRequest(`This draft is already ${card.state}`);
+
+  let next: PredictionCardDto;
+  if (input.action === "stop") {
+    next = { ...card, state: "stopped", stopReason: input.reason };
+    await prisma.marketingLearning.create({
+      data: {
+        brandId,
+        agent: "content",
+        text: `Owner stopped "${card.title}": ${input.reason}`,
+        evidence: `Stopped ${card.format} draft on ${new Date().toISOString().slice(0, 10)}. Brief: ${card.brief.topic.slice(0, 300)}`,
+        confidence: "medium",
+        status: "observation",
+        source: "correction",
+      },
+    });
+    await logDecision(brandId, "content", "draft.stopped", `Owner stopped "${card.title}": ${input.reason}`, userId, { messageId });
+  } else {
+    if (!card.review.pass && !input.override) throw forbidden("The reviewer failed this draft. Ask for a change, or generate anyway to overrule the reviewer.");
+    if (!card.review.pass) {
+      await prisma.marketingLearning.create({
+        data: {
+          brandId,
+          agent: "reviewer",
+          text: `Owner overruled a review of "${card.title}"`,
+          evidence: `Reviewer reasons: ${card.review.reasons.join("; ") || "(none)"}. The owner generated it anyway.`,
+          confidence: "low",
+          status: "observation",
+          source: "correction",
+        },
+      });
+    }
+    const brand = await prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } });
+    const rules = await prisma.marketingRule.findMany({ where: { brandId }, select: { text: true } });
+    const topic = [
+      `${card.title}. ${card.brief.topic}`,
+      "Rules: never show or say any price; no real person's face, name or likeness; label renders 'indicative rendering'; end with a WhatsApp / site-visit call to action.",
+      rules.length ? `Brand rules: ${rules.map((r) => r.text).join(" ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 1000);
+    const language = (REEL_LANGUAGE_CODES as readonly string[]).includes(card.brief.language) ? card.brief.language : "te";
+    const reel = await createReel(
+      userId,
+      createReelSchema.parse({ mode: "brand", brandId, topic, durationSec: card.brief.durationSec, language, autoRender: true }),
+    );
+    next = { ...card, state: "generating", reelId: reel.id };
+    await logDecision(brandId, "content", "draft.approved", `Owner approved "${card.title}" for ${brand.name}${!card.review.pass ? " (overruled the reviewer)" : ""}; reel ${reel.id} queued. Prediction saved for a later check against real results.`, userId, {
+      messageId,
+      reelId: reel.id,
+      predictions: card.predictions,
+    });
+  }
+  const saved = await prisma.marketingMessage.update({ where: { id: messageId }, data: { card: next as unknown as object } });
+  return toMessageDto(saved);
+}

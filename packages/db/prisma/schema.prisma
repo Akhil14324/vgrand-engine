@@ -77,6 +77,10 @@ model Brand {
   shortsReels         ShortsReel[]
   crmLeads            CrmLead[]
   crmInstagramRoutes  CrmInstagramRoute[]
+  marketingThreads    MarketingThread[]
+  marketingRules      MarketingRule[]
+  marketingLearnings  MarketingLearning[]
+  marketingDecisions  MarketingDecision[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -1696,4 +1700,90 @@ model CrmInstagramRoute {
   createdAt   DateTime      @default(now())
 
   @@index([brandId])
+}
+
+/// Marketing Agents: one chat thread with one agent, per brand.
+model MarketingThread {
+  id        String             @id @default(uuid())
+  brandId   String
+  brand     Brand              @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  userId    String
+  /// analyst | content | ads | lead | reviewer
+  agent     String
+  title     String
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  messages  MarketingMessage[]
+
+  @@index([brandId, updatedAt(sort: Desc)])
+}
+
+model MarketingMessage {
+  id         String          @id @default(uuid())
+  threadId   String
+  thread     MarketingThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  /// user | agent
+  role       String
+  agent      String
+  text       String          @default("") @db.Text
+  /// The model's thinking summary, shown collapsed under the answer.
+  thoughts   String          @default("") @db.Text
+  /// streaming | done | failed
+  status     String          @default("done")
+  error      String?
+  /// [{url,title}]
+  sources    Json            @default("[]")
+  /// Prediction card (+ state, review, reelId) when the content agent proposes a draft.
+  card       Json?
+  guardNotes Json            @default("[]")
+  createdAt  DateTime        @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+/// Brand rules only the owner can change; every agent must follow them.
+model MarketingRule {
+  id          String   @id @default(uuid())
+  brandId     String
+  brand       Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  text        String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([brandId])
+}
+
+/// What an agent learned, with the proof and how sure it is. Only "confirmed" ones carry full weight.
+model MarketingLearning {
+  id         String   @id @default(uuid())
+  brandId    String
+  brand      Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  agent      String
+  text       String
+  evidence   String   @db.Text
+  /// low | medium | high
+  confidence String   @default("low")
+  /// observation | hypothesis | confirmed | rejected
+  status     String   @default("observation")
+  /// correction (owner stopped/edited) | chat (agent proposed) | outcome (measured result)
+  source     String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([brandId, agent])
+}
+
+/// Audit log: every prediction, approval, stop and guard block, with the reason.
+model MarketingDecision {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  agent     String
+  action    String
+  reason    String   @db.Text
+  data      Json     @default("{}")
+  userId    String?
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt(sort: Desc)])
 }

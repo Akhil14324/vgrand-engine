@@ -151,6 +151,8 @@ const envSchema = z.object({
      so a bad value reports clearly instead of stopping the whole API from booting. ---- */
   ANTHROPIC_API_KEY: opt(z.string().min(1)),
   ANTHROPIC_MODEL: opt(z.string().min(1)),
+  /** Marketing Agents chat model (Claude, uses ANTHROPIC_API_KEY). Defaults to claude-opus-5-5. */
+  MARKETING_AGENT_MODEL: opt(z.string().min(1)),
   PEXELS_API_KEY: opt(z.string().min(1)),
   PIXABAY_API_KEY: opt(z.string().min(1)),
   YOUTUBE_API_KEY: opt(z.string().min(1)),
@@ -182,6 +184,7 @@ const parsed = envSchema.parse(cleanEnv);
 export const env = {
   ...parsed,
   REDIS_URL: parsed.REDIS_URL ?? "redis://localhost:6379",
+  MARKETING_AGENT_MODEL: parsed.MARKETING_AGENT_MODEL ?? "claude-opus-5-5",
   CHAT_MODEL: parsed.CHAT_MODEL ?? "gpt-4o-mini",
   WHATSAPP_MODEL: parsed.WHATSAPP_MODEL ?? parsed.CHAT_MODEL ?? "gpt-4o-mini",
   OCR_MODEL: parsed.OCR_MODEL ?? parsed.CHAT_MODEL ?? "gpt-4o-mini",

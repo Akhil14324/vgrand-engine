@@ -1,0 +1,76 @@
+import type { FastifyInstance } from "fastify";
+import { cardDecisionSchema, learningUpdateSchema, marketingChatSchema, marketingRuleSchema, type MarketingStreamEvent } from "@catgpt/types";
+import { z } from "zod";
+import { parseBody } from "../lib/errors.js";
+import { addRule, decideCard, deleteLearning, deleteRule, getState, getThread, runChat, updateLearning } from "../services/marketing-agents/service.js";
+
+const brandQuery = z.object({ brandId: z.string().min(1) });
+
+/** Marketing Agents: five AI roles per brand, with chat, prediction cards and memory. */
+export async function marketingAgentRoutes(app: FastifyInstance) {
+  app.addHook("preHandler", app.authenticate);
+
+  app.get("/marketing-agents/state", async (req) => getState(req.userId, parseBody(brandQuery, req.query).brandId));
+
+  app.get<{ Params: { id: string } }>("/marketing-agents/threads/:id", async (req) => getThread(req.userId, req.params.id));
+
+  /**
+   * Streams one agent turn as NDJSON (one MarketingStreamEvent per line):
+   * status, thought and answer deltas, then "done" with the stored message.
+   * Validation and access errors are normal JSON errors before the stream opens.
+   */
+  app.post("/marketing-agents/chat", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const input = parseBody(marketingChatSchema, req.body);
+    let open = false;
+    let closed = false;
+    req.raw.on("close", () => {
+      closed = true;
+    });
+    const send = (e: MarketingStreamEvent) => {
+      if (!open) {
+        open = true;
+        void reply.hijack();
+        reply.raw.writeHead(200, {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+          "Access-Control-Allow-Origin": "*",
+        });
+      }
+      // The browser may leave mid-answer; the turn still finishes and is saved.
+      if (!closed) reply.raw.write(`${JSON.stringify(e)}\n`);
+    };
+    try {
+      await runChat(req.userId, input, send);
+    } catch (err) {
+      if (!open) throw err; // nothing streamed yet: the normal error handler answers
+      send({ type: "error", message: err instanceof Error ? err.message : "The agent failed" });
+    }
+    if (open) reply.raw.end();
+    return reply;
+  });
+
+  app.post<{ Params: { id: string } }>("/marketing-agents/messages/:id/decision", async (req) =>
+    decideCard(req.userId, req.params.id, parseBody(cardDecisionSchema, req.body)),
+  );
+
+  app.post("/marketing-agents/rules", async (req, reply) => {
+    const b = parseBody(marketingRuleSchema, req.body);
+    return reply.code(201).send(await addRule(req.userId, b.brandId, b.text));
+  });
+
+  app.delete<{ Params: { id: string } }>("/marketing-agents/rules/:id", async (req, reply) => {
+    await deleteRule(req.userId, req.params.id);
+    return reply.code(204).send();
+  });
+
+  app.patch<{ Params: { id: string } }>("/marketing-agents/learnings/:id", async (req) => {
+    await updateLearning(req.userId, req.params.id, parseBody(learningUpdateSchema, req.body).status);
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>("/marketing-agents/learnings/:id", async (req, reply) => {
+    await deleteLearning(req.userId, req.params.id);
+    return reply.code(204).send();
+  });
+}
