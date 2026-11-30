@@ -4,7 +4,8 @@ import { env } from "../../env.js";
 import { loadBrandContext } from "../../lib/brand.js";
 import { getClient } from "../chat.js";
 import { findScopeDocuments, retrievePassages } from "../documents.js";
-import { advanceStage, menuItemFromReply, parseAiReply, wantsHuman, withAiDisclosure, REPLY_WINDOW_MS } from "./logic.js";
+import { advanceStage, menuItemFromReply, parseAiReply, visitSlotFromReply, wantsHuman, withAiDisclosure, REPLY_WINDOW_MS } from "./logic.js";
+import { bookVisit, hasUpcomingVisit, offerVisitSlots } from "./funnel.js";
 import { alertBrokers } from "./alerts.js";
 import { decryptToken } from "../../lib/social-crypto.js";
 import { markReadTyping } from "./graph.js";
@@ -74,6 +75,10 @@ export async function handleInbound(messageId: string): Promise<void> {
   if (msg.waMessageId) void markReadTyping(decryptToken(number.accessTokenEnc), number.phoneNumberId, msg.waMessageId);
   timing("bot.start", { messageId, waitedMs: Date.now() - msg.createdAt.getTime(), setupMs: ms(t0) });
 
+  // A tapped site-visit slot books it directly.
+  const slot = visitSlotFromReply(msg.replyId);
+  if (slot) return bookVisit(number, contact, slot);
+
   const menu = menuOf(number);
   const tapped = menuItemFromReply(msg.replyId, menu);
   if (tapped) return runMenuItem(number, contact, tapped, msg);
@@ -131,7 +136,7 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
       "- Use only the facts above. Never invent prices, availability, dates, approvals or offers. If you don't have it, say a team member will confirm and set handoff true.",
       "- Reply like WhatsApp: short, warm, plain text, max ~60 words, no markdown. Match the customer's language (English, Hindi, Telugu, etc.).",
       `- Qualify gently, ONE question at a time, never re-ask something already known. Fields you may capture: ${FIELD_HELP}.`,
-      "- When they seem ready, offer a site visit and ask for a day/time.",
+      "- When they seem ready, offer a site visit. When they agree, set stage \"site_visit\": the app then sends them the available times to tap. Never propose specific dates or times yourself.",
       "- Set handoff true if they ask for a person, are upset, ask about legal/loan/payment specifics, or want to negotiate.",
       'Answer ONLY with JSON: {"reply": string, "fields": {key: value}, "handoff": boolean, "stage": "engaged"|"qualified"|"site_visit"|null}. "fields" holds only values the customer stated in this chat. Use "qualified" once budget plus one of bhk/location are known; "site_visit" once they agree to visit.',
     ].join("\n"),
@@ -171,5 +176,12 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
       stage: advanceStage(contact.stage, turn.stage ?? "engaged"),
     },
   });
-  if (turn.handoff || !turn.reply) await handoff(number, { ...contact, botPaused: false }).catch(() => {});
+  if (turn.handoff || !turn.reply) {
+    await handoff(number, { ...contact, botPaused: false }).catch(() => {});
+    return;
+  }
+  // They agreed to visit: send the free slots as a tap list (once, unless they already have a booking).
+  if (turn.stage === "site_visit" && !(await hasUpcomingVisit(contact.id))) {
+    await offerVisitSlots(number, { ...contact, lastInboundAt: contact.lastInboundAt ?? current.createdAt }).catch((err) => console.warn("[whatsapp] slots failed", (err as Error).message));
+  }
 }

@@ -81,7 +81,10 @@ export async function whatsappRoutes(app: FastifyInstance) {
     if (s.menu.some((m) => m.kind === "link" && !m.url)) throw badRequest("A link item needs a URL");
     const brokerPhones = [...new Set(s.brokerPhones.map((p) => normalizePhone(p)))];
     if (brokerPhones.some((p) => !p)) throw badRequest("A broker phone number is not valid. Use 10 digits or +country code.");
-    const u = await prisma.whatsappNumber.update({ where: { id: n.id }, data: { ...s, brokerPhones: brokerPhones as string[], menu: s.menu as unknown as Prisma.InputJsonValue }, include: { brand: { select: { name: true } } } });
+    const ownerPhone = s.ownerPhone ? normalizePhone(s.ownerPhone) : null;
+    if (s.ownerPhone && !ownerPhone) throw badRequest("The owner's phone number is not valid. Use 10 digits or +country code.");
+    if (s.visitStart >= s.visitEnd) throw badRequest("Site visits must end after they start");
+    const u = await prisma.whatsappNumber.update({ where: { id: n.id }, data: { ...s, ownerPhone, brokerPhones: brokerPhones as string[], menu: s.menu as unknown as Prisma.InputJsonValue }, include: { brand: { select: { name: true } } } });
     return toNumberDto(u);
   });
 

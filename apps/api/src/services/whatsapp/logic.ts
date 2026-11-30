@@ -66,6 +66,8 @@ export interface InboundMessage {
   text: string | null;
   /** id of a tapped menu item (button or list reply), if any */
   replyId: string | null;
+  /** Set when the chat was opened from a Click-to-WhatsApp ad or post. */
+  referral: { sourceId: string; sourceType: string; headline: string | null; sourceUrl: string | null } | null;
   occurredAt: Date;
 }
 export interface StatusUpdate {
@@ -115,6 +117,14 @@ export function parseWebhook(body: unknown): WaEvent[] {
           type,
           text,
           replyId,
+          referral: m.referral?.source_id
+            ? {
+                sourceId: String(m.referral.source_id),
+                sourceType: String(m.referral.source_type ?? "ad"),
+                headline: m.referral.headline ? String(m.referral.headline).slice(0, 200) : null,
+                sourceUrl: m.referral.source_url ? String(m.referral.source_url) : null,
+              }
+            : null,
           occurredAt: new Date(Number(m.timestamp) * 1000 || Date.now()),
         });
       }
@@ -216,6 +226,25 @@ export function resolveVariable(spec: string, c: { name: string | null; fields: 
 
 /** Meta error code 131026/131047 etc. mean "can't deliver"; 131056 is pair rate limit. */
 export const isRetryableCode = (code: number | null): boolean => code === 131056 || code === 130429 || code === 80007 || code === 131000;
+
+/** Site-visit slots as a WhatsApp list (max 10 rows); row ids are "visit:<epoch ms>". */
+export function buildSlotListPayload(to: string, body: string, slots: { at: Date; label: string }[]): Record<string, unknown> {
+  return {
+    messaging_product: "whatsapp",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: clip(body, 1024) },
+      action: { button: "Pick a time", sections: [{ title: "Site visit", rows: slots.slice(0, 10).map((s) => ({ id: `visit:${s.at.getTime()}`, title: clip(s.label, 24) })) }] },
+    },
+  };
+}
+
+export const visitSlotFromReply = (replyId: string | null): Date | null => {
+  const m = replyId?.match(/^visit:(\d{12,14})$/);
+  return m ? new Date(Number(m[1])) : null;
+};
 
 /* ---------------------------------- AI bot ---------------------------------- */
 

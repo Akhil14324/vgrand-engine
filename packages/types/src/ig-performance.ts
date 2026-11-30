@@ -208,3 +208,26 @@ export interface PerformanceDto {
   reelForecast: DataForecast;
   postForecast: DataForecast;
 }
+
+/**
+ * Adds a "WhatsApp leads" range from how many leads each past reel link brought
+ * in its first 7 days (middle half). Needs at least 3 links with a full week.
+ */
+export function withLeadsForecast(f: DataForecast, leadsPerLink: number[]): DataForecast {
+  if (leadsPerLink.length < 3) return f;
+  const sorted = [...leadsPerLink].sort((a, b) => a - b);
+  const low = Math.round(quantile(sorted, 0.25));
+  const high = Math.max(low, Math.round(quantile(sorted, 0.75)));
+  return {
+    ...f,
+    predictions: [{ metric: "WhatsApp leads", low, high, basis: "your_data", note: `middle half of your last ${sorted.length} tracked reels, first 7 days` }, ...f.predictions],
+    summary: `${f.summary} Leads: from ${sorted.length} tracked reel links.`,
+  };
+}
+
+/** A leads line for a scored draft, from the leads its tracking link brought. */
+export function leadsOutcome(predictions: { metric: string; low: number; high: number }[], leads: number): OutcomeLine | null {
+  const p = predictions.find((x) => x.metric.toLowerCase().includes("lead"));
+  if (!p) return null;
+  return { metric: p.metric, low: p.low, high: p.high, actual: leads, verdict: leads < p.low ? "below" : leads > p.high ? "above" : "within" };
+}

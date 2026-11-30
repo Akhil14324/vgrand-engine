@@ -16,6 +16,7 @@ import { useBrands } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { LeadDetail } from "./lead-detail";
 import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
+import { SiteVisits } from "./site-visits";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
 const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", page: 1 };
@@ -103,6 +104,8 @@ function Leads({ brandId, brandName }: { brandId: string; brandName: string }) {
         </div>
       </div>
 
+      <SiteVisits brandId={brandId} />
+
       {panel === "add" && <AddLeadCard brandId={brandId} members={data.members} onClose={() => setPanel(null)} onAdded={(id) => { setPanel(null); setSel(id); }} />}
       {panel === "import" && <ImportLeadsCard brandId={brandId} onClose={() => setPanel(null)} />}
       {panel === "instagram" && <InstagramCard brandId={brandId} brandName={brandName} onClose={() => setPanel(null)} />}
@@ -165,6 +168,14 @@ function Row({ lead, selected, onSelect }: { lead: CrmLeadDto; selected: boolean
     <button onClick={onSelect} className={cn("flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left hover:bg-muted/50", selected && "bg-muted")}>
       <span className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{leadName(lead)}</span>
+        {lead.score != null && (
+          <span
+            title="Lead score: budget fit, timeline, own use, 3BHK, location"
+            className={cn("rounded-full px-1.5 text-[10px] font-semibold", lead.score >= 70 ? "bg-red-500/15 text-red-700 dark:text-red-300" : lead.score >= 40 ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground")}
+          >
+            {lead.score >= 70 ? "🔥 " : ""}{lead.score}
+          </span>
+        )}
         {due !== "none" && (
           <span className={cn("text-[11px] font-semibold", due === "overdue" ? "text-destructive" : due === "today" ? "text-lavd" : "text-muted-foreground")}>
             {due === "overdue" ? `Overdue ${dayLabel(lead.followUpOn!)}` : due === "today" ? "Today" : dayLabel(lead.followUpOn!)}
@@ -172,7 +183,10 @@ function Row({ lead, selected, onSelect }: { lead: CrmLeadDto; selected: boolean
         )}
       </span>
       <span className="truncate text-xs text-muted-foreground">{[lead.phone && `+${lead.phone}`, lead.fields.bhk && `${lead.fields.bhk} BHK`, lead.fields.budget].filter(Boolean).join(" · ") || "No details yet"}</span>
-      <span className="truncate text-[11px] text-muted-foreground">{STAGE_LABEL[lead.stage]} · {SOURCE_LABEL[lead.source]} · {lead.ownerName ?? "Unassigned"}</span>
+      <span className="truncate text-[11px] text-muted-foreground">
+        {STAGE_LABEL[lead.stage]} · {SOURCE_LABEL[lead.source]}
+        {lead.sourceCode ? ` (${lead.sourceCode.startsWith("ad:") ? "ad" : lead.sourceCode})` : ""} · {lead.ownerName ?? "Unassigned"}
+      </span>
     </button>
   );
 }

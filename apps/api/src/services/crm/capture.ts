@@ -43,8 +43,19 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
           source,
           stage: contact.stage,
           fields,
+          sourceCode: contact.sourceCode,
+          score: contact.score,
           lastActivityAt: contact.lastMessageAt ?? new Date(),
-          activities: { create: { kind: "created", text: source === "whatsapp" ? "Lead added from a WhatsApp chat" : "Lead added from a WhatsApp contact import", userId } },
+          activities: {
+            create: {
+              kind: "created",
+              text:
+                source === "whatsapp"
+                  ? `Lead added from a WhatsApp chat${contact.sourceCode ? ` (came from ${contact.sourceCode}${contact.sourceLabel ? `: ${contact.sourceLabel}` : ""})` : ""}`
+                  : "Lead added from a WhatsApp contact import",
+              userId,
+            },
+          },
         },
       });
       return;
@@ -62,6 +73,8 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
       name: lead.name || contact.name || null,
       fields: { ...cleanFields(lead.fields), ...fields },
       lastActivityAt: later(lead.lastActivityAt, contact.lastMessageAt),
+      ...(lead.sourceCode ? {} : contact.sourceCode ? { sourceCode: contact.sourceCode } : {}),
+      ...(contact.score != null ? { score: contact.score } : {}),
       ...(stage !== lead.stage ? { activities: { create: { kind: "stage", text: `Stage: ${stageLabel(lead.stage)} → ${stageLabel(stage)}`, userId } } } : {}),
     },
   });

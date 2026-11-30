@@ -1,7 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { cardDecisionSchema, learningUpdateSchema, markPostedSchema, marketingChatSchema, marketingRuleSchema, teamPlanDecisionSchema, type MarketingStreamEvent } from "@catgpt/types";
+import { cardDecisionSchema, learningUpdateSchema, markPostedSchema, marketingChatSchema, marketingRuleSchema, teamPlanDecisionSchema, trackingLinkCreateSchema, visitUpdateSchema, type MarketingStreamEvent } from "@catgpt/types";
 import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
+import { createLinkForUser, listLinks } from "../services/marketing-agents/links.js";
+import { sendReportNow } from "../services/marketing-agents/report.js";
+import { listVisits, updateVisit } from "../services/whatsapp/funnel.js";
 import { getPerformance, markPosted, refreshPerformance } from "../services/marketing-agents/performance.js";
 import { addRule, decideCard, decidePlan, deleteLearning, deleteRule, getState, getThread, runChat, toMessageDto, updateLearning } from "../services/marketing-agents/service.js";
 
@@ -53,6 +56,22 @@ export async function marketingAgentRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>("/marketing-agents/messages/:id/decision", async (req) =>
     decideCard(req.userId, req.params.id, parseBody(cardDecisionSchema, req.body)),
+  );
+
+  /** Tracking links: one WhatsApp link per reel/post/ad/QR, with leads, visits and sales per link. */
+  app.get("/marketing-agents/links", async (req) => ({ items: await listLinks(req.userId, parseBody(brandQuery, req.query).brandId) }));
+  app.post("/marketing-agents/links", async (req, reply) => {
+    const b = parseBody(trackingLinkCreateSchema, req.body);
+    return reply.code(201).send(await createLinkForUser(req.userId, b.brandId, b.label, b.kind));
+  });
+
+  /** Site visits booked through WhatsApp; the team marks visited / no-show / cancelled. */
+  app.get("/marketing-agents/visits", async (req) => ({ items: await listVisits(req.userId, parseBody(brandQuery, req.query).brandId) }));
+  app.patch<{ Params: { id: string } }>("/marketing-agents/visits/:id", async (req) => updateVisit(req.userId, req.params.id, parseBody(visitUpdateSchema, req.body).status));
+
+  /** Build and send this week's report now (it also goes out every Monday 9:00 India time). */
+  app.post("/marketing-agents/report", { config: { rateLimit: { max: 3, timeWindow: "1 minute" } } }, async (req) =>
+    sendReportNow(req.userId, parseBody(brandQuery, req.body).brandId),
   );
 
   /** Owner approves or rejects the Strategist's plan. Approving sends each agent its brief. */

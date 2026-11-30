@@ -16,27 +16,34 @@ const log = (level: "info" | "warn", event: string, data: Record<string, unknown
   else console.error(line);
 };
 
-/** Free text inside the broker's 24 h window, otherwise the approved alert template. */
-async function sendToBroker(number: WhatsappNumber, phone: string, kind: LeadAlertKind, input: Parameters<typeof leadAlertText>[0]): Promise<boolean> {
-  const broker = await prisma.whatsappContact.upsert({
+/**
+ * Sends a message to a staff phone (broker or owner): free text inside their
+ * 24 h window, otherwise the approved alert template with three values
+ * ({{1}} name, {{2}} phone, {{3}} details). Returns false when neither is possible.
+ */
+export async function sendStaffMessage(number: WhatsappNumber, phone: string, text: string, values: [string, string, string], label = "staff"): Promise<boolean> {
+  const staff = await prisma.whatsappContact.upsert({
     where: { numberId_waId: { numberId: number.id, waId: phone } },
-    create: { numberId: number.id, waId: phone, kind: "staff", name: "Broker" },
+    create: { numberId: number.id, waId: phone, kind: "staff", name: label === "owner" ? "Owner" : "Broker" },
     update: { kind: "staff" },
   });
-  if (canFreeReply(broker.lastInboundAt)) {
-    await sendText(number, broker, leadAlertText(input), "bot");
+  if (canFreeReply(staff.lastInboundAt)) {
+    await sendText(number, staff, text, "bot");
     return true;
   }
   const t = number.alertTemplate
     ? await prisma.whatsappTemplate.findFirst({ where: { numberId: number.id, name: number.alertTemplate, metaStatus: "approved" } })
     : null;
   if (!t) {
-    log("warn", "alert.undelivered", { numberId: number.id, broker: phone, kind, reason: number.alertTemplate ? "alert template not approved" : "broker has not messaged the number in 24 h and no alert template is set" });
+    log("warn", "alert.undelivered", { numberId: number.id, to: phone, label, reason: number.alertTemplate ? "alert template not approved" : "has not messaged the number in 24 h and no alert template is set" });
     return false;
   }
-  const values = leadAlertValues(input);
-  await sendTemplate(number, broker, { name: t.name, language: t.language, headerUrl: null, renderedText: renderTemplateBody(t.body, values) }, values);
+  await sendTemplate(number, staff, { name: t.name, language: t.language, headerUrl: null, renderedText: renderTemplateBody(t.body, values) }, values);
   return true;
+}
+
+async function sendToBroker(number: WhatsappNumber, phone: string, _kind: LeadAlertKind, input: Parameters<typeof leadAlertText>[0]): Promise<boolean> {
+  return sendStaffMessage(number, phone, leadAlertText(input), leadAlertValues(input), "broker");
 }
 
 const brandName = async (number: WhatsappNumber) => (await prisma.brand.findUnique({ where: { id: number.brandId }, select: { name: true } }))?.name ?? "your brand";

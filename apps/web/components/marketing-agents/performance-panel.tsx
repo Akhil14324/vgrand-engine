@@ -8,6 +8,7 @@ import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
 import { usePerformance, useRefreshPerformance } from "@/lib/marketing-agents-hooks";
 import { cn } from "@/lib/utils";
+import { LinksPanel } from "./links-panel";
 
 const fmt = (n: number | null | undefined) => (n == null ? "–" : n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(Math.round(n)));
 const CONF: Record<string, string> = { low: "bg-amber-500/15 text-amber-700 dark:text-amber-300", medium: "bg-sky-500/15 text-sky-700 dark:text-sky-300", high: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" };
@@ -51,6 +52,8 @@ export function PerformancePanel({ brandId }: { brandId: string }) {
           {tr.scored ? `${tr.within} of ${tr.scored} predicted ranges were right at day 7 (${Math.round((tr.within / tr.scored) * 100)}%).` : "No posted drafts scored yet. Mark a generated draft as posted to start."}
         </span>
       </div>
+
+      <LinksPanel brandId={brandId} />
 
       <Forecast label="Next reel" f={p.reelForecast} />
       <Forecast label="Next post" f={p.postForecast} />

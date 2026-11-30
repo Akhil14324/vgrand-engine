@@ -80,6 +80,8 @@ const toLeadDto = (l: CrmLead, people: CrmMemberDto[]): CrmLeadDto => ({
   ownerName: l.ownerId ? (people.find((p) => p.id === l.ownerId)?.name ?? "Former member") : null,
   followUpOn: toDay(l.followUpOn),
   fields: cleanFields(l.fields),
+  sourceCode: l.sourceCode,
+  score: l.score,
   createdAt: l.createdAt.toISOString(),
   lastActivityAt: l.lastActivityAt.toISOString(),
 });

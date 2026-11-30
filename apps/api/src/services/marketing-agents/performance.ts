@@ -1,6 +1,8 @@
 import { Prisma, prisma, type IgSnapshot } from "@catgpt/db";
 import {
   forecastFromHistory,
+  leadsOutcome,
+  withLeadsForecast,
   percentileRank,
   scoreOutcome,
   snapshotKindFor,
@@ -15,6 +17,7 @@ import {
   type TrackRecord,
 } from "@catgpt/types";
 import { badRequest, notFound } from "../../lib/errors.js";
+import { leadsPerReelLink } from "./links.js";
 import { mapConcurrent } from "../../lib/concurrency.js";
 import { crmBrand } from "../crm/service.js";
 import { IG_MEDIA_FIELDS, IG_PROFILE_FIELDS, isReel, toIgMedia, type IgMedia } from "../guava-content-logic.js";
@@ -169,9 +172,17 @@ async function scoreLinkedCards(scopeKey: string): Promise<void> {
     const snaps = await prisma.igSnapshot.findMany({ where: { scopeKey, own: true, mediaId: card.postedMediaId } });
     const d1 = snaps.find((s) => s.kind === "d1");
     const d7 = snaps.find((s) => s.kind === "d7") ?? snaps.find((s) => s.kind === "lifetime");
+    // Leads its tracking link brought in the 7 days after posting.
+    let leadLine = null;
+    if (card.trackingCode && d7?.postedAt) {
+      const leads = await prisma.whatsappContact.count({
+        where: { sourceCode: card.trackingCode, kind: "lead", createdAt: { lte: new Date(d7.postedAt.getTime() + 7 * 86_400_000) } },
+      });
+      leadLine = leadsOutcome(card.predictions, leads);
+    }
     const outcome = {
       ...(d1 ? { d1: scoreOutcome(card.predictions, numbersOf(d1)) } : {}),
-      ...(d7 ? { d7: scoreOutcome(card.predictions, numbersOf(d7)) } : {}),
+      ...(d7 ? { d7: [...(leadLine ? [leadLine] : []), ...scoreOutcome(card.predictions, numbersOf(d7))] } : {}),
     };
     if (JSON.stringify(outcome) === JSON.stringify(card.outcome ?? {})) continue;
     await prisma.marketingMessage.update({ where: { id: msg.id }, data: { card: { ...card, outcome } as unknown as object } });
@@ -187,7 +198,7 @@ async function brandScope(brandId: string) {
 
 const toSample = (s: IgSnapshot): PerfSample => ({ kind: s.kind as PerfSample["kind"], isReel: s.isReel, followers: s.followers, ...numbersOf(s) });
 
-async function trackRecord(brandId: string): Promise<TrackRecord> {
+export async function trackRecord(brandId: string): Promise<TrackRecord> {
   const msgs = await prisma.marketingMessage.findMany({ where: { thread: { brandId }, card: { not: Prisma.DbNull } }, select: { card: true }, take: 200 });
   let scored = 0;
   let within = 0;
@@ -214,13 +225,14 @@ export async function forecastForBrand(brandId: string, reel: boolean): Promise<
   const { scopeKey } = await brandScope(brandId);
   const { own, rivals } = await history(scopeKey);
   const latest = own.find((s) => s.followers != null);
-  return forecastFromHistory({
+  const base = forecastFromHistory({
     isReel: reel,
     own: own.map(toSample),
     competitors: rivals.map((r): CompetitorSample => ({ handle: r.handle, followers: r.followers, likes: r.likes, comments: r.comments, isReel: r.isReel })),
     followersNow: latest?.followers ?? null,
     trackRecord: await trackRecord(brandId),
   });
+  return reel ? withLeadsForecast(base, await leadsPerReelLink(brandId)) : base;
 }
 
 /** Short text block for the agents' prompt: what the brand's posts really did. */

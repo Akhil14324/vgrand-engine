@@ -4,6 +4,7 @@ import { enqueueJob, registerJobHandler, wakeJobWorker, type ShortsJobRow } from
 import { handleInbound } from "./bot.js";
 import { runBroadcast } from "./broadcast.js";
 import { alertBrokers, runLeadFollowUp } from "./alerts.js";
+import { runVisitJob, scoreAndAlert, tagSource } from "./funnel.js";
 import { isOptIn, isOptOut, parseWebhook, type InboundMessage, type StatusUpdate } from "./logic.js";
 import { sendText } from "./send.js";
 
@@ -62,12 +63,15 @@ async function storeInbound(numberId: string, ev: InboundMessage): Promise<boole
   if (!contact.name && ev.profileName) await prisma.whatsappContact.update({ where: { id: contact.id }, data: { name: ev.profileName } });
 
   // A broker messaging the number is staff: stored in the inbox (opens their 24 h alert window), never a lead or a bot chat.
-  const brokers = (await prisma.whatsappNumber.findUnique({ where: { id: numberId }, select: { brokerPhones: true } }))?.brokerPhones ?? [];
-  if (brokers.includes(ev.waId)) {
+  const num = await prisma.whatsappNumber.findUnique({ where: { id: numberId }, select: { brokerPhones: true, ownerPhone: true, brandId: true } });
+  const brokers = num?.brokerPhones ?? [];
+  if (brokers.includes(ev.waId) || (num?.ownerPhone && num.ownerPhone === ev.waId)) {
     if (contact.kind !== "staff") await prisma.whatsappContact.update({ where: { id: contact.id }, data: { kind: "staff" } });
     return true;
   }
 
+  // Which reel/post/ad link (or Click-to-WhatsApp ad) brought them; first touch only.
+  if (num) await tagSource(contact.id, num.brandId, ev.text, ev.referral).catch(() => {});
   await captureWhatsappLead(contact.id); // never throws
 
   // Consent keywords are handled before the bot ever sees the message.
@@ -97,9 +101,13 @@ export function registerWhatsappHandlers(): void {
     } finally {
       await captureWhatsappLeadForMessage(id); // the bot may have moved the stage or learned details
       const msg = await prisma.whatsappMessage.findUnique({ where: { id }, select: { contactId: true } });
-      if (msg) await alertBrokers(msg.contactId, "new"); // once per lead; never throws
+      if (msg) {
+        await alertBrokers(msg.contactId, "new"); // once per lead; never throws
+        await scoreAndAlert(msg.contactId); // hot leads go to the owner once; never throws
+      }
     }
   });
+  registerJobHandler("wa_visit", async (job: ShortsJobRow) => runVisitJob(job));
   registerJobHandler("wa_lead_followup", async (job: ShortsJobRow) => runLeadFollowUp(job));
   registerJobHandler("wa_broadcast", runBroadcast);
 }

@@ -120,6 +120,17 @@ export function PredictionCard({ brandId, messageId, card, onChanged }: { brandI
           </div>
         )}
 
+        {card.state === "generating" && card.trackingCode && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-violet-500/10 p-2 text-xs">
+            <span className="font-semibold">Tracking link {card.trackingCode}</span>
+            <span className="text-muted-foreground">Put it in the caption or story so leads from this reel are counted.</span>
+            {card.trackingUrl && (
+              <Button size="sm" variant="ghost" className="ml-auto h-7" onClick={() => void navigator.clipboard?.writeText(card.trackingUrl!).then(() => toast.success("Link copied"))}>
+                Copy link
+              </Button>
+            )}
+          </div>
+        )}
         {card.state === "generating" && card.reelId && <ReelProgress reelId={card.reelId} />}
         {card.state === "generating" && <Posted brandId={brandId} messageId={messageId} card={card} onChanged={onChanged} />}
       </div>

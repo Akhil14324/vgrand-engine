@@ -40,6 +40,7 @@ import { stageLabel } from "../crm/logic.js";
 import { agentProvider, jsonCall, providerLabel, streamAgent, type AgentTurn } from "./llm.js";
 import { buildSystemPrompt, type AgentContext } from "./prompts.js";
 import { forecastForBrand, performanceContext } from "./performance.js";
+import { createLink, linkStats } from "./links.js";
 
 /* --------------------------------- shapes --------------------------------- */
 
@@ -204,15 +205,30 @@ function planText(p: TeamPlanDto): string {
 /** Strategist only: what each agent has been asked lately, and the budget. */
 async function teamActivity(brandId: string): Promise<string> {
   const since = new Date(Date.now() - 14 * 86_400_000);
-  const [threads, spend] = await Promise.all([
+  const since30 = new Date(Date.now() - 30 * 86_400_000);
+  const [threads, spend, sources, links, visits, hot] = await Promise.all([
     prisma.marketingThread.findMany({ where: { brandId, updatedAt: { gte: since } }, orderBy: { updatedAt: "desc" }, take: 30, select: { agent: true, title: true, updatedAt: true } }),
     monthSpend(brandId),
+    linkStats(brandId),
+    prisma.trackingLink.findMany({ where: { brandId }, select: { code: true, label: true } }),
+    prisma.siteVisit.groupBy({ by: ["status"], where: { brandId, slotAt: { gte: since30 } }, _count: { _all: true } }),
+    prisma.whatsappContact.count({ where: { number: { brandId }, hotAlertedAt: { gte: since30 } } }),
   ]);
+  const top = [...sources.entries()].sort((a, b) => b[1].leads - a[1].leads).slice(0, 8);
+  const v = (st: string) => visits.find((x) => x.status === st)?._count._all ?? 0;
   const lines = TEAM_AGENT_KEYS.map((k) => {
     const t = threads.filter((x) => x.agent === k).slice(0, 4);
     return `- ${MARKETING_AGENTS[k].name} (${k}): ${t.length ? t.map((x) => `"${x.title}"`).join(", ") : "no chats in the last 14 days"}`;
   });
-  return [`AI-tools spend this month: ₹${spend.totalInr} of ₹${spend.budgetInr}${spend.over ? " (OVER BUDGET)" : ""}.`, "Recent chats per agent (last 14 days):", ...lines].join("\n");
+  return [
+    `AI-tools spend this month: ₹${spend.totalInr} of ₹${spend.budgetInr}${spend.over ? " (OVER BUDGET)" : ""}.`,
+    `Site visits (last 30 days): ${v("booked")} booked upcoming/unmarked, ${v("visited")} visited, ${v("no_show")} no-show. Hot leads: ${hot}.`,
+    top.length
+      ? `Lead sources (all time, leads/qualified/visits/sales): ${top.map(([code, x]) => `${code}${links.find((l) => l.code === code) ? ` "${links.find((l) => l.code === code)!.label}"` : ""} ${x.leads}/${x.qualified}/${x.visits}/${x.won}`).join("; ")}`
+      : "Lead sources: no tracked links have brought leads yet.",
+    "Recent chats per agent (last 14 days):",
+    ...lines,
+  ].join("\n");
 }
 
 export async function decidePlan(userId: string, messageId: string, input: TeamPlanDecisionInput): Promise<MarketingMessageDto> {
@@ -494,7 +510,9 @@ export async function decideCard(userId: string, messageId: string, input: CardD
       userId,
       createReelSchema.parse({ mode: "brand", brandId, topic, durationSec: card.brief.durationSec, language, autoRender: true }),
     );
-    next = { ...card, state: "generating", reelId: reel.id };
+    // A tracking link for this reel, so the leads it brings are credited to it.
+    const link = await createLink(brandId, `${card.format === "reel" ? "Reel" : card.format === "carousel" ? "Carousel" : "Post"}: ${card.title}`.slice(0, 120), card.format === "reel" ? "reel" : "post", messageId).catch(() => null);
+    next = { ...card, state: "generating", reelId: reel.id, trackingCode: link?.code ?? null, trackingUrl: link?.url ?? null };
     await logDecision(brandId, "content", "draft.approved", `Owner approved "${card.title}" for ${brand.name}${!card.review.pass ? " (overruled the reviewer)" : ""}; reel ${reel.id} queued. Prediction saved for a later check against real results.`, userId, {
       messageId,
       reelId: reel.id,

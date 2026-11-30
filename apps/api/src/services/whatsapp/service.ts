@@ -46,6 +46,15 @@ export const toNumberDto = (n: WhatsappNumber & { brand: { name: string } }): Wa
   brokerPhones: n.brokerPhones,
   alertTemplate: n.alertTemplate,
   followUpMinutes: n.followUpMinutes,
+  ownerPhone: n.ownerPhone,
+  priceLakh: n.priceLakh,
+  visitDays: n.visitDays,
+  visitStart: n.visitStart,
+  visitEnd: n.visitEnd,
+  visitStepMin: n.visitStepMin,
+  siteAddress: n.siteAddress,
+  siteMapUrl: n.siteMapUrl,
+  reminderTemplate: n.reminderTemplate,
   createdAt: n.createdAt.toISOString(),
 });
 

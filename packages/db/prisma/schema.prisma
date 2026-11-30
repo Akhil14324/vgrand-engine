@@ -81,6 +81,8 @@ model Brand {
   marketingRules      MarketingRule[]
   marketingLearnings  MarketingLearning[]
   marketingDecisions  MarketingDecision[]
+  trackingLinks       TrackingLink[]
+  siteVisits          SiteVisit[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -1509,6 +1511,19 @@ model WhatsappNumber {
   /// Minutes to wait for a call before the follow-up alert.
   followUpMinutes Int                 @default(15)
   alertCursor     Int                 @default(0)
+  /// The owner's WhatsApp: hot-lead alerts and the Monday report go here.
+  ownerPhone      String?
+  /// INTERNAL flat price in lakh, used only to score budget fit. Never sent to a model or a customer.
+  priceLakh       Float?
+  /// Site-visit slots (India time): days 0=Sun..6=Sat, "HH:MM" window, slot length.
+  visitDays       Int[]               @default([6, 0])
+  visitStart      String              @default("10:00")
+  visitEnd        String              @default("17:00")
+  visitStepMin    Int                 @default(60)
+  siteAddress     String              @default("")
+  siteMapUrl      String              @default("")
+  /// Approved template for visit reminders outside the 24 h window: {{1}} name, {{2}} slot, {{3}} address.
+  reminderTemplate String             @default("")
   contacts        WhatsappContact[]
   messages        WhatsappMessage[]
   templates       WhatsappTemplate[]
@@ -1532,6 +1547,12 @@ model WhatsappContact {
   brokerPhone   String?
   alertedAt     DateTime?
   followUpAt    DateTime?
+  /// Tracking code (reel/ad link) or "ad:<id>" from a Click-to-WhatsApp ad, set from the first message.
+  sourceCode    String?
+  sourceLabel   String?
+  /// 0-100 lead score; hotAlertedAt = the owner was told once.
+  score         Int?
+  hotAlertedAt  DateTime?
   /// "new" | "engaged" | "qualified" | "site_visit" | "won" | "lost"
   stage         String                       @default("new")
   tags          String[]
@@ -1674,6 +1695,10 @@ model CrmLead {
   followUpOn     DateTime?     @db.Date
   /// {budget,bhk,location,timeline,purpose}
   fields         Json          @default("{}")
+  /// Which reel/ad link or Click-to-WhatsApp ad brought this lead.
+  sourceCode     String?
+  /// 0-100 (budget fit, timeline, purpose...), from lead-funnel scoreLead.
+  score          Int?
   lastActivityAt DateTime      @default(now())
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
@@ -1830,4 +1855,41 @@ model IgSnapshot {
 
   @@unique([scopeKey, mediaId, kind])
   @@index([scopeKey, own, isReel])
+}
+
+/// A trackable WhatsApp link for one reel, post, ad or QR code. Leads whose first message carries the code are credited to it.
+model TrackingLink {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  code      String
+  label     String
+  /// reel | post | story | ad | qr | other
+  kind      String
+  /// The marketing-agent draft it was made for, if any.
+  messageId String?
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, code])
+}
+
+/// A booked site visit. Reminders and the no-show follow-up run as jobs.
+model SiteVisit {
+  id          String    @id @default(uuid())
+  brandId     String
+  brand       Brand     @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  numberId    String
+  contactId   String
+  name        String?
+  phone       String
+  slotAt      DateTime
+  /// booked | visited | no_show | cancelled
+  status      String    @default("booked")
+  brokerPhone String?
+  sourceCode  String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([brandId, slotAt])
+  @@index([contactId])
 }

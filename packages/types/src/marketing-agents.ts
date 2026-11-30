@@ -256,6 +256,9 @@ export interface PredictionCardDto extends PredictionCard {
   stopReason: string | null;
   /** How the numbers were made, e.g. "Based on your last 12 reels at day 7". */
   forecastNote?: string | null;
+  /** Tracking link made when the draft was generated: put it in the caption, bio or story so leads are credited. */
+  trackingCode?: string | null;
+  trackingUrl?: string | null;
   /** The Instagram post this draft became (set by the owner), and how the prediction scored. */
   postedMediaId?: string | null;
   outcome?: { d1?: OutcomeLine[]; d7?: OutcomeLine[] } | null;

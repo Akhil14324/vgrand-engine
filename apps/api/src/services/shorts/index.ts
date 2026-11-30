@@ -11,6 +11,7 @@ import { registerReelHandlers } from "./reel-service.js";
 import { registerIgAutomationHandlers } from "../ig-automation/processor.js";
 import { registerWhatsappHandlers } from "../whatsapp/processor.js";
 import { registerPerformanceHandlers } from "../marketing-agents/performance.js";
+import { registerReportHandlers } from "../marketing-agents/report.js";
 
 /** Job handlers are registered by any process that may run Shorts jobs (API, worker, CLI). */
 export function registerShortsHandlers(): void {
@@ -38,6 +39,7 @@ export function startShortsFactory(): void {
     registerIgAutomationHandlers();
     registerWhatsappHandlers();
     registerPerformanceHandlers();
+    registerReportHandlers();
     if (process.env.SHORTS_DISABLED !== "1") {
       registerShortsHandlers();
       startShortsScheduler();

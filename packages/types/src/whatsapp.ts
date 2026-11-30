@@ -40,6 +40,17 @@ export const waSettingsSchema = z.object({
   /** Approved template for alerts when a broker's 24 h window is closed. */
   alertTemplate: z.string().trim().max(512).default(""),
   followUpMinutes: z.number().int().min(5).max(240).default(15),
+  /** Owner's WhatsApp for hot-lead alerts and the Monday report. */
+  ownerPhone: z.string().trim().max(25).default(""),
+  /** INTERNAL price in lakh for budget-fit scoring. Never shown to customers or sent to the AI. */
+  priceLakh: z.number().positive().max(100_000).nullable().default(null),
+  visitDays: z.array(z.number().int().min(0).max(6)).max(7).default([6, 0]),
+  visitStart: z.string().regex(/^\d{2}:\d{2}$/).default("10:00"),
+  visitEnd: z.string().regex(/^\d{2}:\d{2}$/).default("17:00"),
+  visitStepMin: z.number().int().min(15).max(240).default(60),
+  siteAddress: z.string().trim().max(300).default(""),
+  siteMapUrl: z.string().trim().max(500).default(""),
+  reminderTemplate: z.string().trim().max(512).default(""),
 });
 export type WaSettingsInput = z.infer<typeof waSettingsSchema>;
 
@@ -118,6 +129,15 @@ export interface WaNumberDto {
   brokerPhones: string[];
   alertTemplate: string;
   followUpMinutes: number;
+  ownerPhone: string | null;
+  priceLakh: number | null;
+  visitDays: number[];
+  visitStart: string;
+  visitEnd: string;
+  visitStepMin: number;
+  siteAddress: string;
+  siteMapUrl: string;
+  reminderTemplate: string;
   createdAt: string;
   /** Set on connect / token replace when Meta refused the webhook subscription. */
   warning?: string | null;

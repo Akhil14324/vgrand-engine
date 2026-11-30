@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TeamPlanDecisionInput, CardDecisionInput, LearningStatus, MarketingAgentKey, MarketingMessageDto, MarketingStateDto, PerformanceDto } from "@catgpt/types";
+import type { TeamPlanDecisionInput, TrackingKind, TrackingLinkDto, CardDecisionInput, LearningStatus, MarketingAgentKey, MarketingMessageDto, MarketingStateDto, PerformanceDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const KEY = "marketing-agents";
@@ -82,3 +82,22 @@ export const usePlanDecision = () => {
     onSuccess: refresh,
   });
 };
+
+export const useTrackingLinks = (brandId: string | null) =>
+  useQuery({
+    queryKey: [KEY, "links", brandId],
+    enabled: !!brandId,
+    queryFn: () => apiFetch<{ items: TrackingLinkDto[] }>(`/marketing-agents/links?brandId=${encodeURIComponent(brandId!)}`),
+    select: (d) => d.items,
+  });
+
+export const useCreateTrackingLink = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { brandId: string; label: string; kind: TrackingKind }) => apiFetch<TrackingLinkDto>("/marketing-agents/links", { method: "POST", json: b }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, "links"] }),
+  });
+};
+
+export const useSendReport = () =>
+  useMutation({ mutationFn: (brandId: string) => apiFetch<{ text: string; delivered: boolean }>("/marketing-agents/report", { method: "POST", json: { brandId } }) });

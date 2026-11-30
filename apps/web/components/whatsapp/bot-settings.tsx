@@ -34,6 +34,15 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
     brokerPhones: number.brokerPhones.map((p) => `+${p}`).join(", "),
     alertTemplate: number.alertTemplate,
     followUpMinutes: number.followUpMinutes,
+    ownerPhone: number.ownerPhone ? `+${number.ownerPhone}` : "",
+    priceLakh: number.priceLakh == null ? "" : String(number.priceLakh),
+    visitDays: number.visitDays,
+    visitStart: number.visitStart,
+    visitEnd: number.visitEnd,
+    visitStepMin: number.visitStepMin,
+    siteAddress: number.siteAddress,
+    siteMapUrl: number.siteMapUrl,
+    reminderTemplate: number.reminderTemplate,
   });
   const templates = useWaTemplates(number.id);
   const approved = (templates.data ?? []).filter((t) => t.metaStatus === "approved");
@@ -117,6 +126,60 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
         </p>
       </Card>
 
+      <Card className="space-y-2 p-4">
+        <h3 className="text-sm font-semibold">Hot leads and the weekly report</h3>
+        <p className="text-xs text-muted-foreground">
+          Every lead gets a score out of 100 from what the bot learns (budget fit, timeline, own use, 3BHK, location). When a lead turns hot (70+ and the budget fits), your phone gets an alert once. The Monday 9 AM report goes to the same number.
+        </p>
+        <Input placeholder="Your WhatsApp number: +91 98765 43210" value={s.ownerPhone} onChange={(e) => setS({ ...s, ownerPhone: e.target.value })} aria-label="Owner phone" />
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span>Flat price, for budget fit only (lakh)</span>
+          <Input type="number" min={1} className="h-8 w-28" value={s.priceLakh} onChange={(e) => setS({ ...s, priceLakh: e.target.value })} aria-label="Internal price in lakh" />
+        </div>
+        <p className="text-xs text-muted-foreground">🔒 Kept internal: it is only compared with the budget a lead gives. It is never sent to the AI and never shown to a customer.</p>
+      </Card>
+
+      <Card className="space-y-2 p-4">
+        <h3 className="text-sm font-semibold">Site visits</h3>
+        <p className="text-xs text-muted-foreground">
+          When a lead agrees to visit, the bot sends the free times below to tap. Booking confirms with the address, alerts the broker and you, reminds the lead the day before and that morning, and asks your team afterwards whether they came. A no-show gets new times automatically.
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => {
+            const on = s.visitDays.includes(i);
+            return (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setS({ ...s, visitDays: on ? s.visitDays.filter((x) => x !== i) : [...s.visitDays, i].sort() })}
+                className={on ? "rounded-full border border-primary bg-primary/10 px-3 py-1 text-xs font-semibold" : "rounded-full border px-3 py-1 text-xs text-muted-foreground"}
+              >
+                {d}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span>From</span>
+          <Input type="time" className="h-8 w-28" value={s.visitStart} onChange={(e) => setS({ ...s, visitStart: e.target.value })} aria-label="Visits start" />
+          <span>to</span>
+          <Input type="time" className="h-8 w-28" value={s.visitEnd} onChange={(e) => setS({ ...s, visitEnd: e.target.value })} aria-label="Visits end" />
+          <span>every</span>
+          <Input type="number" min={15} max={240} className="h-8 w-20" value={s.visitStepMin} onChange={(e) => setS({ ...s, visitStepMin: Number(e.target.value) || 60 })} aria-label="Slot minutes" />
+          <span>min</span>
+        </div>
+        <Input placeholder="Site address, e.g. Elite Homes, Kurnool Road, Ongole" value={s.siteAddress} onChange={(e) => setS({ ...s, siteAddress: e.target.value })} />
+        <Input placeholder="Google Maps link" value={s.siteMapUrl} onChange={(e) => setS({ ...s, siteMapUrl: e.target.value })} />
+        <Select value={s.reminderTemplate} onChange={(e) => setS({ ...s, reminderTemplate: e.target.value })} aria-label="Reminder template">
+          <option value="">No reminder template</option>
+          {approved.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          The day-before reminder is usually outside WhatsApp&apos;s 24-hour window, so it needs an approved Utility template with {"{{1}}"} name, {"{{2}}"} visit time, {"{{3}}"} address. Without one, the broker is asked to call instead.
+        </p>
+      </Card>
+
       <Button
         disabled={save.isPending || needsMenu || s.menu.some((m) => !m.title.trim())}
         onClick={() =>
@@ -125,6 +188,7 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
               ...s,
               handoffKeywords: s.handoffKeywords.split(",").map((k) => k.trim()).filter(Boolean),
               brokerPhones: s.brokerPhones.split(",").map((k) => k.trim()).filter(Boolean),
+              priceLakh: s.priceLakh.trim() ? Number(s.priceLakh) : null,
             },
             { onSuccess: () => toast.success("Bot settings saved"), onError: (e) => toast.error(e instanceof ApiRequestError ? e.message : "Could not save") },
           )

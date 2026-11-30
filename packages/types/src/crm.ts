@@ -96,6 +96,10 @@ export interface CrmLeadDto {
   /** YYYY-MM-DD */
   followUpOn: string | null;
   fields: Partial<Record<string, string>>;
+  /** Reel/ad link code (or ad:<id>) that brought the lead. */
+  sourceCode: string | null;
+  /** 0-100 lead score. */
+  score: number | null;
   createdAt: string;
   lastActivityAt: string;
 }
