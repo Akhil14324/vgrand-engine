@@ -6,6 +6,7 @@ import { enqueueJob, rearmJob, registerJobHandler, type JobResult } from "../sho
 import { sendStaffMessage } from "../whatsapp/alerts.js";
 import { jsonCall } from "./llm.js";
 import { trackRecord } from "./performance.js";
+import { mineObjections } from "./objections.js";
 import { activePlan, monthSpend } from "./service.js";
 
 /**
@@ -118,6 +119,8 @@ async function nextActions(stats: WeeklyStats): Promise<string[]> {
 
 /** Builds and sends one brand's report; saves it in the app too. Returns the text. */
 export async function sendWeeklyReport(brandId: string, ownerUserId: string): Promise<{ text: string; delivered: boolean }> {
+  // Refresh what buyers worry about first, so Aditya's next actions can answer it.
+  await mineObjections(brandId).catch(() => null);
   const stats = await weeklyStats(brandId);
   const text = weeklyReportText(stats, await nextActions(stats));
   const number = await prisma.whatsappNumber.findFirst({ where: { brandId, status: "active", ownerPhone: { not: null } } });

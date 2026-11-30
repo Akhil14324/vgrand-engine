@@ -241,6 +241,20 @@ export function buildSlotListPayload(to: string, body: string, slots: { at: Date
   };
 }
 
+/** Up to 3 choices as reply buttons, 4-10 as a list; ids are used as given. */
+export function buildChoicePayload(to: string, body: string, options: { id: string; title: string }[], button = "Choose"): Record<string, unknown> {
+  const text = clip(body, 1024);
+  if (options.length <= 3) {
+    return { messaging_product: "whatsapp", to, type: "interactive", interactive: { type: "button", body: { text }, action: { buttons: options.map((o) => ({ type: "reply", reply: { id: o.id, title: clip(o.title, 20) } })) } } };
+  }
+  return {
+    messaging_product: "whatsapp",
+    to,
+    type: "interactive",
+    interactive: { type: "list", body: { text }, action: { button, sections: [{ title: "Options", rows: options.slice(0, 10).map((o) => ({ id: o.id, title: clip(o.title, 24) })) }] } },
+  };
+}
+
 export const visitSlotFromReply = (replyId: string | null): Date | null => {
   const m = replyId?.match(/^visit:(\d{12,14})$/);
   return m ? new Date(Number(m[1])) : null;
@@ -253,11 +267,13 @@ export interface AiTurn {
   fields: Record<string, string>;
   handoff: boolean;
   stage: "engaged" | "qualified" | "site_visit" | null;
+  /** The customer asked about a home loan: run the eligibility check. */
+  loanCheck: boolean;
 }
 
 /** The model must answer in JSON; anything else is treated as a plain reply. */
 export function parseAiReply(raw: string): AiTurn {
-  const empty: AiTurn = { reply: "", fields: {}, handoff: false, stage: null };
+  const empty: AiTurn = { reply: "", fields: {}, handoff: false, stage: null, loanCheck: false };
   try {
     const j = JSON.parse(raw) as Json;
     const fields: Record<string, string> = {};
@@ -265,7 +281,7 @@ export function parseAiReply(raw: string): AiTurn {
       if (/^[a-z_]{2,20}$/.test(k) && (typeof v === "string" || typeof v === "number") && String(v).trim()) fields[k] = String(v).trim().slice(0, 200);
     }
     const stage = ["engaged", "qualified", "site_visit"].includes(j.stage) ? j.stage : null;
-    return { reply: typeof j.reply === "string" ? j.reply.trim() : "", fields, handoff: j.handoff === true, stage };
+    return { reply: typeof j.reply === "string" ? j.reply.trim() : "", fields, handoff: j.handoff === true, stage, loanCheck: j.loanCheck === true };
   } catch {
     return { ...empty, reply: raw.trim() };
   }

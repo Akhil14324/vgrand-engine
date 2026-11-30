@@ -1,6 +1,7 @@
 import { prisma, type WhatsappBroadcast, type WhatsappContact, type WhatsappMessage, type WhatsappNumber, type WhatsappTemplate } from "@catgpt/db";
 import type { WaBotMode, WaBroadcastDto, WaButton, WaContactDto, WaMessageDto, WaNumberDto, WaTemplateDto } from "@catgpt/types";
 import { env } from "../../env.js";
+import { missedCallUrl } from "./missed-call.js";
 import { notFound } from "../../lib/errors.js";
 import { workspaceAccess } from "../../lib/workspace-access.js";
 import { menuOf } from "./bot.js";
@@ -55,6 +56,11 @@ export const toNumberDto = (n: WhatsappNumber & { brand: { name: string } }): Wa
   siteAddress: n.siteAddress,
   siteMapUrl: n.siteMapUrl,
   reminderTemplate: n.reminderTemplate,
+  loanBank: n.loanBank,
+  loanThreshold: n.loanThreshold,
+  nriFaq: n.nriFaq,
+  missedCallTemplate: n.missedCallTemplate,
+  missedCallUrl: missedCallUrl(n.missedCallToken),
   createdAt: n.createdAt.toISOString(),
 });
 

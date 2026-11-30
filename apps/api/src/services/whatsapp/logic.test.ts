@@ -77,7 +77,7 @@ describe("whatsapp logic", () => {
   });
   it("parses AI replies defensively and only advances stage", () => {
     const r = parseAiReply('{"reply":"Hello","fields":{"budget":"80L","Bad Key":"x"},"handoff":true,"stage":"qualified"}');
-    expect(r).toEqual({ reply: "Hello", fields: { budget: "80L" }, handoff: true, stage: "qualified" });
+    expect(r).toEqual({ reply: "Hello", fields: { budget: "80L" }, handoff: true, stage: "qualified", loanCheck: false });
     expect(parseAiReply("plain text").reply).toBe("plain text");
     expect(advanceStage("qualified", "engaged")).toBe("qualified");
     expect(advanceStage("new", "qualified")).toBe("qualified");

@@ -5,6 +5,7 @@ import { handleInbound } from "./bot.js";
 import { runBroadcast } from "./broadcast.js";
 import { alertBrokers, runLeadFollowUp } from "./alerts.js";
 import { runVisitJob, scoreAndAlert, tagSource } from "./funnel.js";
+import { isNri } from "@catgpt/types";
 import { isOptIn, isOptOut, parseWebhook, type InboundMessage, type StatusUpdate } from "./logic.js";
 import { sendText } from "./send.js";
 
@@ -48,7 +49,7 @@ async function storeInbound(numberId: string, ev: InboundMessage): Promise<boole
   const label = ev.text ?? `[${ev.type}]`;
   const contact = await prisma.whatsappContact.upsert({
     where: { numberId_waId: { numberId, waId: ev.waId } },
-    create: { numberId, waId: ev.waId, name: ev.profileName, lastInboundAt: ev.occurredAt, lastMessageAt: ev.occurredAt, lastMessage: label.slice(0, 200), unreadCount: 1 },
+    create: { numberId, waId: ev.waId, name: ev.profileName, nri: isNri(ev.waId, {}), lastInboundAt: ev.occurredAt, lastMessageAt: ev.occurredAt, lastMessage: label.slice(0, 200), unreadCount: 1 },
     update: { lastInboundAt: ev.occurredAt, lastMessageAt: ev.occurredAt, lastMessage: label.slice(0, 200), unreadCount: { increment: 1 } },
   });
   let row;

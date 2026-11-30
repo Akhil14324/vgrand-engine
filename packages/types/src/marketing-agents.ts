@@ -43,6 +43,7 @@ export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> 
     memory: "The approved plan, every agent's decisions and learnings, past reports",
     learns: "Compares each plan's KPI targets with what really happened, and adjusts the next plan",
     starters: [
+      "Look at everything and tell me what we should do next",
       "Make a 2-week plan to get more qualified leads for Elite Homes",
       "Give me this week's report",
       "Our reels get likes but no enquiries. What should each agent do?",

@@ -9,6 +9,7 @@ import { ApiRequestError } from "@/lib/api";
 import { usePerformance, useRefreshPerformance } from "@/lib/marketing-agents-hooks";
 import { cn } from "@/lib/utils";
 import { LinksPanel } from "./links-panel";
+import { ObjectionsPanel } from "./objections-panel";
 
 const fmt = (n: number | null | undefined) => (n == null ? "–" : n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(Math.round(n)));
 const CONF: Record<string, string> = { low: "bg-amber-500/15 text-amber-700 dark:text-amber-300", medium: "bg-sky-500/15 text-sky-700 dark:text-sky-300", high: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" };
@@ -22,9 +23,13 @@ export function PerformancePanel({ brandId }: { brandId: string }) {
   if (!p) return <Loader2 className="mx-auto size-4 animate-spin text-muted-foreground" />;
   if (p.status === "no_account") {
     return (
-      <p className="text-xs text-muted-foreground">
-        {p.message} <Link href="/instagram" className="underline">Open the Instagram page</Link>
-      </p>
+      <div className="space-y-4 text-xs">
+        <p className="text-muted-foreground">
+          {p.message} <Link href="/instagram" className="underline">Open the Instagram page</Link>
+        </p>
+        <LinksPanel brandId={brandId} />
+        <ObjectionsPanel brandId={brandId} />
+      </div>
     );
   }
   const tr = p.trackRecord;
@@ -54,6 +59,8 @@ export function PerformancePanel({ brandId }: { brandId: string }) {
       </div>
 
       <LinksPanel brandId={brandId} />
+
+      <ObjectionsPanel brandId={brandId} />
 
       <Forecast label="Next reel" f={p.reelForecast} />
       <Forecast label="Next post" f={p.postForecast} />

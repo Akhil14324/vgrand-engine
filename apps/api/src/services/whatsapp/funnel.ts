@@ -1,6 +1,11 @@
 import { prisma, type WhatsappContact, type WhatsappNumber } from "@catgpt/db";
 import {
   DEFAULT_VISIT_SLOTS,
+  LOAN_QUESTIONS,
+  loanResultText,
+  loanScore,
+  nextLoanQuestion,
+  type LoanQuestion,
   extractTrackingCode,
   formatSlot,
   scoreLead,
@@ -11,7 +16,7 @@ import {
 } from "@catgpt/types";
 import { badRequest, notFound } from "../../lib/errors.js";
 import { crmBrand } from "../crm/service.js";
-import { advanceStage, canFreeReply, buildSlotListPayload, nextBroker, renderTemplateBody } from "./logic.js";
+import { advanceStage, buildChoicePayload, canFreeReply, buildSlotListPayload, nextBroker, renderTemplateBody } from "./logic.js";
 import { sendStaffMessage } from "./alerts.js";
 import { sendRaw } from "./graph.js";
 import { sendTemplate, sendText } from "./send.js";
@@ -100,7 +105,8 @@ export async function hasUpcomingVisit(contactId: string): Promise<boolean> {
 }
 
 /** Sends the next free slots as a tap list. Inside the 24 h window only (it's an interactive message). */
-export async function offerVisitSlots(number: WhatsappNumber, contact: WhatsappContact, intro = "Pick a time for your site visit:"): Promise<boolean> {
+export async function offerVisitSlots(number: WhatsappNumber, contact: WhatsappContact, intro?: string): Promise<boolean> {
+  intro ??= contact.nri ? "Pick a time for a live video walkthrough of the flat and the site (India time):" : "Pick a time for your site visit:";
   if (!canFreeReply(contact.lastInboundAt)) return false;
   const slots = await freeSlots(number);
   if (!slots.length) {
@@ -129,15 +135,22 @@ export async function bookVisit(number: WhatsappNumber, contact: WhatsappContact
   // Rebooking replaces any earlier upcoming visit.
   await prisma.siteVisit.updateMany({ where: { contactId: contact.id, status: "booked", slotAt: { gte: new Date() } }, data: { status: "cancelled" } });
   const visit = await prisma.siteVisit.create({
-    data: { brandId: number.brandId, numberId: number.id, contactId: contact.id, name: contact.name, phone: contact.waId, slotAt: slot, brokerPhone: broker, sourceCode: contact.sourceCode },
+    data: { brandId: number.brandId, numberId: number.id, contactId: contact.id, name: contact.name, phone: contact.waId, slotAt: slot, brokerPhone: broker, sourceCode: contact.sourceCode, kind: contact.nri ? "video" : "site" },
   });
   await prisma.whatsappContact.update({ where: { id: contact.id }, data: { stage: advanceStage(contact.stage, "site_visit"), brokerPhone: broker ?? contact.brokerPhone } });
   const when = formatSlot(slot);
   const where = [number.siteAddress, number.siteMapUrl].filter(Boolean).join("\n");
-  await sendText(number, contact, `✅ Site visit booked: ${when}.${where ? `\n📍 ${where}` : ""}\nWe'll remind you the day before. Reply here if you need to change it.`, "bot");
+  await sendText(
+    number,
+    contact,
+    contact.nri
+      ? `✅ Video walkthrough booked: ${when} (India time). Our team will WhatsApp video call you on this number and show the flat, the amenities and the site. Reply here if you need another time.`
+      : `✅ Site visit booked: ${when}.${where ? `\n📍 ${where}` : ""}\nWe'll remind you the day before. Reply here if you need to change it.`,
+    "bot",
+  );
 
   const name = contact.name || "Lead";
-  const staffText = `📅 SITE VISIT BOOKED (${brand.name})\n${name} · +${contact.waId}\n${when}${contact.sourceCode ? `\nFrom ${contact.sourceCode} ${contact.sourceLabel ?? ""}` : ""}`;
+  const staffText = `📅 ${contact.nri ? "NRI VIDEO WALKTHROUGH" : "SITE VISIT"} BOOKED (${brand.name})\n${name} · +${contact.waId}\n${when}${contact.sourceCode ? `\nFrom ${contact.sourceCode} ${contact.sourceLabel ?? ""}` : ""}`;
   for (const phone of new Set([broker, number.ownerPhone].filter((p): p is string => !!p))) {
     await sendStaffMessage(number, phone, staffText, [name, `+${contact.waId}`, `Site visit booked for ${when}`], phone === number.ownerPhone ? "owner" : "broker").catch(() => false);
   }
@@ -230,4 +243,43 @@ export async function updateVisit(userId: string, id: string, status: "visited" 
     }
   }
   return toVisitDto(saved);
+}
+
+/* ---------------------------- home-loan pre-check --------------------------- */
+
+async function sendLoanQuestion(number: WhatsappNumber, contact: WhatsappContact, q: LoanQuestion): Promise<void> {
+  const payload = buildChoicePayload(contact.waId, q.text, q.options.map((o) => ({ id: `loan:${q.key}:${o.id}`, title: o.title })), "Answer");
+  await sendRaw(decryptToken(number.accessTokenEnc), number.phoneNumberId, payload);
+}
+
+/** Starts the 5-question check (inside the 24 h window). */
+export async function startLoanCheck(number: WhatsappNumber, contact: WhatsappContact): Promise<void> {
+  await prisma.whatsappContact.update({ where: { id: contact.id }, data: { loanAnswers: {}, loanResult: null } });
+  await sendText(number, contact, `Let's do a quick ${number.loanBank} home-loan eligibility check: 5 taps, under a minute.`, "bot");
+  await sendLoanQuestion(number, contact, LOAN_QUESTIONS[0]!);
+}
+
+/** One tapped answer: ask the next question, or score it and tell the lead and the broker. */
+export async function answerLoan(number: WhatsappNumber, contact: WhatsappContact, key: string, option: string): Promise<void> {
+  const answers = { ...((contact.loanAnswers as Record<string, string> | null) ?? {}), [key]: option };
+  await prisma.whatsappContact.update({ where: { id: contact.id }, data: { loanAnswers: answers } });
+  const next = nextLoanQuestion(answers);
+  if (next) return sendLoanQuestion(number, contact, next);
+
+  const score = loanScore(answers);
+  const eligible = score >= number.loanThreshold;
+  const label = eligible ? `pre-check eligible (${number.loanBank})` : "needs co-applicant or documents";
+  const fields = { ...((contact.fields as Record<string, string>) ?? {}), loan: label };
+  await prisma.whatsappContact.update({ where: { id: contact.id }, data: { loanResult: eligible ? "eligible" : "ineligible", fields } });
+  await sendText(number, contact, loanResultText(eligible, number.loanBank), "bot");
+
+  const summary = LOAN_QUESTIONS.map((q) => `${q.key}: ${q.options.find((o) => o.id === answers[q.key])?.title ?? "?"}`).join(", ");
+  const name = contact.name || "Lead";
+  const to = new Set([contact.brokerPhone ?? number.brokerPhones[0], eligible ? null : number.ownerPhone].filter((p): p is string => !!p));
+  for (const phone of to) {
+    await sendStaffMessage(number, phone, `🏦 LOAN PRE-CHECK: ${eligible ? "ELIGIBLE" : "NEEDS HELP"} (${score}/100)\n${name} · +${contact.waId}\n${summary}`, [name, `+${contact.waId}`, `Loan pre-check ${eligible ? "eligible" : "needs help"}: ${summary}`]).catch(() => false);
+  }
+  log("info", "loan.checked", { contactId: contact.id, score, eligible });
+  // Eligible buyers are ready for the next step.
+  if (eligible && !(await hasUpcomingVisit(contact.id))) await offerVisitSlots(number, contact).catch(() => false);
 }

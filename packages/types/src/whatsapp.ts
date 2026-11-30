@@ -51,6 +51,10 @@ export const waSettingsSchema = z.object({
   siteAddress: z.string().trim().max(300).default(""),
   siteMapUrl: z.string().trim().max(500).default(""),
   reminderTemplate: z.string().trim().max(512).default(""),
+  loanBank: z.string().trim().min(2).max(40).default("SBI"),
+  loanThreshold: z.number().int().min(0).max(100).default(35),
+  nriFaq: z.string().trim().max(6000).default(""),
+  missedCallTemplate: z.string().trim().max(512).default(""),
 });
 export type WaSettingsInput = z.infer<typeof waSettingsSchema>;
 
@@ -138,6 +142,12 @@ export interface WaNumberDto {
   siteAddress: string;
   siteMapUrl: string;
   reminderTemplate: string;
+  loanBank: string;
+  loanThreshold: number;
+  nriFaq: string;
+  missedCallTemplate: string;
+  /** Webhook URL for the call provider (owner only); null until generated. */
+  missedCallUrl: string | null;
   createdAt: string;
   /** Set on connect / token replace when Meta refused the webhook subscription. */
   warning?: string | null;

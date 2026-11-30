@@ -41,6 +41,7 @@ import { agentProvider, jsonCall, providerLabel, streamAgent, type AgentTurn } f
 import { buildSystemPrompt, type AgentContext } from "./prompts.js";
 import { forecastForBrand, performanceContext } from "./performance.js";
 import { createLink, linkStats } from "./links.js";
+import { objectionsContext } from "./objections.js";
 
 /* --------------------------------- shapes --------------------------------- */
 
@@ -214,6 +215,13 @@ async function teamActivity(brandId: string): Promise<string> {
     prisma.siteVisit.groupBy({ by: ["status"], where: { brandId, slotAt: { gte: since30 } }, _count: { _all: true } }),
     prisma.whatsappContact.count({ where: { number: { brandId }, hotAlertedAt: { gte: since30 } } }),
   ]);
+  const [objections, loans, nris, missed] = await Promise.all([
+    objectionsContext(brandId),
+    prisma.whatsappContact.groupBy({ by: ["loanResult"], where: { number: { brandId }, loanResult: { not: null }, updatedAt: { gte: since30 } }, _count: { _all: true } }),
+    prisma.whatsappContact.count({ where: { number: { brandId }, kind: "lead", nri: true } }),
+    prisma.whatsappContact.count({ where: { number: { brandId }, sourceCode: "missed-call", createdAt: { gte: since30 } } }),
+  ]);
+  const loanN = (r: string) => loans.find((x) => x.loanResult === r)?._count._all ?? 0;
   const top = [...sources.entries()].sort((a, b) => b[1].leads - a[1].leads).slice(0, 8);
   const v = (st: string) => visits.find((x) => x.status === st)?._count._all ?? 0;
   const lines = TEAM_AGENT_KEYS.map((k) => {
@@ -226,6 +234,8 @@ async function teamActivity(brandId: string): Promise<string> {
     top.length
       ? `Lead sources (all time, leads/qualified/visits/sales): ${top.map(([code, x]) => `${code}${links.find((l) => l.code === code) ? ` "${links.find((l) => l.code === code)!.label}"` : ""} ${x.leads}/${x.qualified}/${x.visits}/${x.won}`).join("; ")}`
       : "Lead sources: no tracked links have brought leads yet.",
+    `Home-loan pre-checks (last 30 days): ${loanN("eligible")} eligible, ${loanN("ineligible")} need help. NRI leads (all time): ${nris}. Missed-call leads (last 30 days): ${missed}.`,
+    objections ? `WHAT BUYERS WORRY ABOUT:\n${objections}` : "WHAT BUYERS WORRY ABOUT: not analysed yet (fewer than 5 customer messages, or not run).",
     "Recent chats per agent (last 14 days):",
     ...lines,
   ].join("\n");

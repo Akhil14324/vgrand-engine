@@ -112,3 +112,49 @@ describe("whatsapp funnel parsing", () => {
     expect(visitSlotFromReply("m:abc")).toBeNull();
   });
 });
+
+describe("home-loan pre-check", () => {
+  it("passes most buyers and fails only weak profiles, with no amounts in the result", async () => {
+    const { loanScore, DEFAULT_LOAN_THRESHOLD, nextLoanQuestion, loanAnswerFromReply, loanResultText, LOAN_QUESTIONS } = await import("@catgpt/types");
+    const typical = { employment: "business", income: "i2", emis: "some", age: "a2", coapplicant: "no" };
+    expect(loanScore(typical)).toBe(57);
+    expect(loanScore(typical) >= DEFAULT_LOAN_THRESHOLD).toBe(true);
+    const weak = { employment: "other", income: "i1", emis: "high", age: "a4", coapplicant: "no" };
+    expect(loanScore(weak) < DEFAULT_LOAN_THRESHOLD).toBe(true);
+    expect(nextLoanQuestion({ employment: "govt" })?.key).toBe("income");
+    expect(nextLoanQuestion(typical)).toBeNull();
+    expect(loanAnswerFromReply("loan:income:i3")).toEqual({ key: "income", option: "i3" });
+    expect(loanAnswerFromReply("loan:income:zz")).toBeNull();
+    for (const t of [loanResultText(true, "SBI"), loanResultText(false, "SBI")]) expect(t).not.toMatch(/lakh|EMI of|interest|%/i);
+    // WhatsApp row titles are max 24 characters.
+    for (const q of LOAN_QUESTIONS) for (const o of q.options) expect(o.title.length).toBeLessThanOrEqual(24);
+  });
+});
+
+describe("NRI detection", () => {
+  it("flags non-Indian numbers and leads who say they live abroad", async () => {
+    const { isNri } = await import("@catgpt/types");
+    expect(isNri("971501234567", {})).toBe(true);
+    expect(isNri("919876543210", {})).toBe(false);
+    expect(isNri("919876543210", { residence: "Dubai" })).toBe(true);
+  });
+});
+
+describe("missed call and objections helpers", () => {
+  it("reads the caller from any common provider field", async () => {
+    const { callerFrom } = await import("../whatsapp/missed-call.js");
+    expect(callerFrom({ CallFrom: "09876543210" })).toBe("919876543210");
+    expect(callerFrom({ From: "+91 98765 43210" })).toBe("919876543210");
+    expect(callerFrom({ foo: "x" })).toBeNull();
+  });
+  it("strips phone numbers and emails before chats reach a model", async () => {
+    const { anonymise } = await import("./objections.js");
+    expect(anonymise("call me on +91 98765 43210 or a.b@x.com")).toBe("call me on [number] or [email]");
+  });
+  it("gives the strategist the playbook so it recommends on its own", async () => {
+    const { buildSystemPrompt } = await import("./prompts.js");
+    const p = buildSystemPrompt("strategist", { brandName: "Elite Homes", brandSummary: "", ownerRules: [], learnings: [], decisions: [], crm: null, performance: null, plan: null, team: null, today: "t", webSearch: false });
+    expect(p).toContain("You are proactive");
+    expect(p).toContain("Construction-progress reels");
+  });
+});

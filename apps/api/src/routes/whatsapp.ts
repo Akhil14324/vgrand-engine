@@ -13,6 +13,7 @@ import { audienceWhere, countAudience, enqueueBroadcast } from "../services/what
 import { WaError, WaNetworkError, createMetaTemplate, getPhoneInfo, listMetaTemplates, subscribeWaba, uploadExampleImage } from "../services/whatsapp/graph.js";
 import { normalizePhone, templateToMeta, validateTemplate } from "../services/whatsapp/logic.js";
 import { noteAuthFailure, sendText } from "../services/whatsapp/send.js";
+import { newMissedCallToken } from "../services/whatsapp/missed-call.js";
 import { listBroadcasts, listNumbers, ownedContact, ownedNumber, toContactDto, toMessageDto, toNumberDto, toTemplateDto, webhookCallbackUrl } from "../services/whatsapp/service.js";
 
 /** Meta errors become a 502 with Meta's message (never the token). */
@@ -85,6 +86,13 @@ export async function whatsappRoutes(app: FastifyInstance) {
     if (s.ownerPhone && !ownerPhone) throw badRequest("The owner's phone number is not valid. Use 10 digits or +country code.");
     if (s.visitStart >= s.visitEnd) throw badRequest("Site visits must end after they start");
     const u = await prisma.whatsappNumber.update({ where: { id: n.id }, data: { ...s, ownerPhone, brokerPhones: brokerPhones as string[], menu: s.menu as unknown as Prisma.InputJsonValue }, include: { brand: { select: { name: true } } } });
+    return toNumberDto(u);
+  });
+
+  /** Creates (or replaces) the secret missed-call webhook URL for this number. */
+  app.post<{ Params: { id: string } }>("/whatsapp/numbers/:id/missed-call-token", async (req) => {
+    const n = await ownedNumber(req.userId, req.params.id, true);
+    const u = await prisma.whatsappNumber.update({ where: { id: n.id }, data: { missedCallToken: newMissedCallToken() }, include: { brand: { select: { name: true } } } });
     return toNumberDto(u);
   });
 

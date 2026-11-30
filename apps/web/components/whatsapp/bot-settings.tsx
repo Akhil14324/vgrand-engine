@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
-import { useSaveWaSettings, useWaTemplates } from "@/lib/whatsapp-hooks";
+import { useMissedCallToken, useSaveWaSettings, useWaTemplates } from "@/lib/whatsapp-hooks";
 
 const MODE_HELP: Record<WaBotMode, string> = {
   off: "The bot never replies. Your team answers from the Inbox.",
@@ -43,7 +43,12 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
     siteAddress: number.siteAddress,
     siteMapUrl: number.siteMapUrl,
     reminderTemplate: number.reminderTemplate,
+    loanBank: number.loanBank,
+    loanThreshold: number.loanThreshold,
+    nriFaq: number.nriFaq,
+    missedCallTemplate: number.missedCallTemplate,
   });
+  const missedToken = useMissedCallToken(number.id);
   const templates = useWaTemplates(number.id);
   const approved = (templates.data ?? []).filter((t) => t.metaStatus === "approved");
   const setItem = (i: number, p: Partial<WaMenuItem>) => setS({ ...s, menu: s.menu.map((m, j) => (j === i ? { ...m, ...p } : m)) });
@@ -137,6 +142,48 @@ export function BotSettings({ number }: { number: WaNumberDto }) {
           <Input type="number" min={1} className="h-8 w-28" value={s.priceLakh} onChange={(e) => setS({ ...s, priceLakh: e.target.value })} aria-label="Internal price in lakh" />
         </div>
         <p className="text-xs text-muted-foreground">🔒 Kept internal: it is only compared with the budget a lead gives. It is never sent to the AI and never shown to a customer.</p>
+      </Card>
+
+      <Card className="space-y-2 p-4">
+        <h3 className="text-sm font-semibold">Home-loan eligibility check</h3>
+        <p className="text-xs text-muted-foreground">
+          When someone asks about a loan or EMI, the bot runs a 5-tap check (job, monthly income, current EMIs, age, co-applicant). It scores out of 100 and says &quot;looks eligible&quot; at or above the pass mark; below it, it suggests a co-applicant and a broker calls. It never shows loan amounts, EMIs, interest rates or prices, and always says the bank decides. Eligible leads are offered a site visit.
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span>Bank</span>
+          <Input className="h-8 w-28" value={s.loanBank} onChange={(e) => setS({ ...s, loanBank: e.target.value })} aria-label="Bank" />
+          <span>Pass mark</span>
+          <Input type="number" min={0} max={100} className="h-8 w-20" value={s.loanThreshold} onChange={(e) => setS({ ...s, loanThreshold: Number(e.target.value) || 0 })} aria-label="Pass mark" />
+          <span className="text-muted-foreground">/100 (35 lets most buyers pass)</span>
+        </div>
+      </Card>
+
+      <Card className="space-y-2 p-4">
+        <h3 className="text-sm font-semibold">NRI buyers</h3>
+        <p className="text-xs text-muted-foreground">
+          Leads with a non-Indian number, or who say they live abroad, get English replies and a live video walkthrough instead of a site visit. For NRI questions the bot answers only from what you write here; anything else goes to your team.
+        </p>
+        <Textarea rows={5} placeholder={"Power of attorney: ...\nNRI home loans: ...\nRegistration without travelling: ..."} value={s.nriFaq} onChange={(e) => setS({ ...s, nriFaq: e.target.value })} aria-label="Approved NRI answers" />
+      </Card>
+
+      <Card className="space-y-2 p-4">
+        <h3 className="text-sm font-semibold">Missed-call number</h3>
+        <p className="text-xs text-muted-foreground">
+          Get a missed-call number from a call provider (Exotel, MyOperator, Knowlarity...) and set the link below as its missed-call webhook. Each missed call sends your approved template on WhatsApp ({"{{1}}"} = brand name), adds the lead to the CRM and alerts a broker to call back.
+        </p>
+        {number.missedCallUrl ? (
+          <div className="flex items-center gap-2">
+            <Input readOnly value={number.missedCallUrl} className="h-8 font-mono text-[11px]" aria-label="Missed-call webhook URL" />
+            <Button size="sm" variant="outline" onClick={() => void navigator.clipboard?.writeText(number.missedCallUrl!).then(() => toast.success("Copied"))}>Copy</Button>
+            <Button size="sm" variant="ghost" disabled={missedToken.isPending} onClick={() => missedToken.mutate(undefined, { onSuccess: () => toast.success("New link made. Update it at your call provider.") })}>New link</Button>
+          </div>
+        ) : (
+          <Button size="sm" variant="outline" disabled={missedToken.isPending} onClick={() => missedToken.mutate(undefined, { onError: (e) => toast.error(e instanceof ApiRequestError ? e.message : "Could not create the link") })}>Create webhook link</Button>
+        )}
+        <Select value={s.missedCallTemplate} onChange={(e) => setS({ ...s, missedCallTemplate: e.target.value })} aria-label="Missed-call template">
+          <option value="">No missed-call template (broker calls back only)</option>
+          {approved.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
+        </Select>
       </Card>
 
       <Card className="space-y-2 p-4">

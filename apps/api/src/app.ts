@@ -46,6 +46,7 @@ import { whatsappRoutes } from "./routes/whatsapp.js";
 import { crmRoutes } from "./routes/crm.js";
 import { marketingAgentRoutes } from "./routes/marketing-agents.js";
 import { whatsappWebhookRoutes } from "./routes/whatsapp-webhook.js";
+import { missedCallWebhookRoutes } from "./routes/missed-call-webhook.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -167,6 +168,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(crmRoutes);
   await app.register(marketingAgentRoutes);
   await app.register(whatsappWebhookRoutes);
+  await app.register(missedCallWebhookRoutes);
   await app.register(socialCallbackRoutes);
 
   return app;

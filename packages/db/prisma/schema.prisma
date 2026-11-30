@@ -83,6 +83,7 @@ model Brand {
   marketingDecisions  MarketingDecision[]
   trackingLinks       TrackingLink[]
   siteVisits          SiteVisit[]
+  objectionReports    ObjectionReport[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -1524,6 +1525,15 @@ model WhatsappNumber {
   siteMapUrl      String              @default("")
   /// Approved template for visit reminders outside the 24 h window: {{1}} name, {{2}} slot, {{3}} address.
   reminderTemplate String             @default("")
+  /// Home-loan pre-check: partner bank name and the pass mark out of 100 (low on purpose).
+  loanBank        String              @default("SBI")
+  loanThreshold   Int                 @default(35)
+  /// Owner-approved answers for NRI buyers (POA, NRI loans, remote registration...). Only these are used.
+  nriFaq          String              @default("") @db.Text
+  /// Secret token in the missed-call webhook URL given to the call provider.
+  missedCallToken String?             @unique
+  /// Approved template sent after a missed call ({{1}} brand name).
+  missedCallTemplate String           @default("")
   contacts        WhatsappContact[]
   messages        WhatsappMessage[]
   templates       WhatsappTemplate[]
@@ -1553,6 +1563,11 @@ model WhatsappContact {
   /// 0-100 lead score; hotAlertedAt = the owner was told once.
   score         Int?
   hotAlertedAt  DateTime?
+  /// Lives abroad (non-+91 number or said so): English, NRI FAQ, video walkthrough instead of a site visit.
+  nri           Boolean                      @default(false)
+  /// Home-loan pre-check: answers so far and the result (eligible | ineligible).
+  loanAnswers   Json?
+  loanResult    String?
   /// "new" | "engaged" | "qualified" | "site_visit" | "won" | "lost"
   stage         String                       @default("new")
   tags          String[]
@@ -1885,6 +1900,8 @@ model SiteVisit {
   slotAt      DateTime
   /// booked | visited | no_show | cancelled
   status      String    @default("booked")
+  /// site | video (video walkthrough for NRI buyers)
+  kind        String    @default("site")
   brokerPhone String?
   sourceCode  String?
   createdAt   DateTime  @default(now())
@@ -1892,4 +1909,17 @@ model SiteVisit {
 
   @@index([brandId, slotAt])
   @@index([contactId])
+}
+
+/// Buyer worries grouped from recent WhatsApp chats (topics, approximate counts, anonymised examples).
+model ObjectionReport {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// [{topic, count, example, answerIdea}]
+  topics    Json
+  messages  Int
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt(sort: Desc)])
 }

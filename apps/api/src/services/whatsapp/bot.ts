@@ -5,7 +5,8 @@ import { loadBrandContext } from "../../lib/brand.js";
 import { getClient } from "../chat.js";
 import { findScopeDocuments, retrievePassages } from "../documents.js";
 import { advanceStage, menuItemFromReply, parseAiReply, visitSlotFromReply, wantsHuman, withAiDisclosure, REPLY_WINDOW_MS } from "./logic.js";
-import { bookVisit, hasUpcomingVisit, offerVisitSlots } from "./funnel.js";
+import { answerLoan, bookVisit, hasUpcomingVisit, offerVisitSlots, startLoanCheck } from "./funnel.js";
+import { isNri, loanAnswerFromReply } from "@catgpt/types";
 import { alertBrokers } from "./alerts.js";
 import { decryptToken } from "../../lib/social-crypto.js";
 import { markReadTyping } from "./graph.js";
@@ -75,6 +76,10 @@ export async function handleInbound(messageId: string): Promise<void> {
   if (msg.waMessageId) void markReadTyping(decryptToken(number.accessTokenEnc), number.phoneNumberId, msg.waMessageId);
   timing("bot.start", { messageId, waitedMs: Date.now() - msg.createdAt.getTime(), setupMs: ms(t0) });
 
+  // A tapped loan answer continues the eligibility check.
+  const loan = loanAnswerFromReply(msg.replyId);
+  if (loan) return answerLoan(number, contact, loan.key, loan.option);
+
   // A tapped site-visit slot books it directly.
   const slot = visitSlotFromReply(msg.replyId);
   if (slot) return bookVisit(number, contact, slot);
@@ -102,7 +107,7 @@ export async function handleInbound(messageId: string): Promise<void> {
   return aiTurn(number, contact, msg, null);
 }
 
-const FIELD_HELP = "name, budget (e.g. 80 lakh), bhk (1/2/3/4), location (preferred area), timeline (when they plan to buy), purpose (own use or investment)";
+const FIELD_HELP = "name, budget (e.g. 80 lakh), bhk (1/2/3/4), location (preferred area), timeline (when they plan to buy), purpose (own use or investment), residence (city/country they live in now), nri (yes if they live outside India)";
 
 async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current: WhatsappMessage, hint: string | null): Promise<void> {
   if (!env.OPENAI_API_KEY) return handoff(number, contact);
@@ -128,6 +133,9 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
     brand?.summary ? `ABOUT THE BRAND:\n${brand.summary}` : "",
     passages.length ? `FACTS FROM THE BRAND'S DOCUMENTS (brochures, price sheets):\n${passages.join("\n---\n")}` : "",
     number.aiInstructions ? `OWNER'S INSTRUCTIONS:\n${number.aiInstructions}` : "",
+    contact.nri
+      ? `THIS PERSON LIVES OUTSIDE INDIA (NRI). Reply in English unless they write otherwise. Instead of a site visit, offer a live video walkthrough (set stage "site_visit" when they agree). For NRI questions (power of attorney, NRI home loans, remote registration, repatriation) answer ONLY from these approved answers; if the answer isn't here, say the team will confirm and set handoff true:\n${number.nriFaq || "(no approved NRI answers yet: hand over NRI-specific questions)"}`
+      : "",
     `ALREADY KNOWN ABOUT THIS PERSON: ${JSON.stringify(known)}`,
     [
       "RULES:",
@@ -137,8 +145,9 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
       "- Reply like WhatsApp: short, warm, plain text, max ~60 words, no markdown. Match the customer's language (English, Hindi, Telugu, etc.).",
       `- Qualify gently, ONE question at a time, never re-ask something already known. Fields you may capture: ${FIELD_HELP}.`,
       "- When they seem ready, offer a site visit. When they agree, set stage \"site_visit\": the app then sends them the available times to tap. Never propose specific dates or times yourself.",
-      "- Set handoff true if they ask for a person, are upset, ask about legal/loan/payment specifics, or want to negotiate.",
-      'Answer ONLY with JSON: {"reply": string, "fields": {key: value}, "handoff": boolean, "stage": "engaged"|"qualified"|"site_visit"|null}. "fields" holds only values the customer stated in this chat. Use "qualified" once budget plus one of bhk/location are known; "site_visit" once they agree to visit.',
+      `- If they ask about a home loan, EMI or bank finance, set loanCheck true and reply briefly that you'll run a quick ${number.loanBank} eligibility check. Never state loan amounts, EMIs, interest rates or prices.`,
+      "- Set handoff true if they ask for a person, are upset, ask about legal or payment specifics, or want to negotiate.",
+      'Answer ONLY with JSON: {"reply": string, "fields": {key: value}, "handoff": boolean, "stage": "engaged"|"qualified"|"site_visit"|null, "loanCheck": boolean}. "fields" holds only values the customer stated in this chat. Use "qualified" once budget plus one of bhk/location are known; "site_visit" once they agree to visit.',
     ].join("\n"),
   ]
     .filter(Boolean)
@@ -168,16 +177,24 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
 
   const fields = { ...(contact.fields as Record<string, string>), ...turn.fields };
   const { name, ...rest } = fields;
+  const nri = contact.nri || isNri(contact.waId, rest);
   await prisma.whatsappContact.update({
     where: { id: contact.id },
     data: {
       fields: rest,
+      nri,
       name: contact.name || name || undefined,
       stage: advanceStage(contact.stage, turn.stage ?? "engaged"),
     },
   });
+  contact = { ...contact, nri };
   if (turn.handoff || !turn.reply) {
     await handoff(number, { ...contact, botPaused: false }).catch(() => {});
+    return;
+  }
+  // They asked about a home loan: run the eligibility check (once).
+  if (turn.loanCheck && !contact.loanResult && !contact.loanAnswers) {
+    await startLoanCheck(number, { ...contact, lastInboundAt: contact.lastInboundAt ?? current.createdAt }).catch((err) => console.warn("[whatsapp] loan check failed", (err as Error).message));
     return;
   }
   // They agreed to visit: send the free slots as a tap list (once, unless they already have a booking).

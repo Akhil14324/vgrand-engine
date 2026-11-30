@@ -4,6 +4,7 @@ import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
 import { createLinkForUser, listLinks } from "../services/marketing-agents/links.js";
 import { sendReportNow } from "../services/marketing-agents/report.js";
+import { latestObjections, refreshObjections } from "../services/marketing-agents/objections.js";
 import { listVisits, updateVisit } from "../services/whatsapp/funnel.js";
 import { getPerformance, markPosted, refreshPerformance } from "../services/marketing-agents/performance.js";
 import { addRule, decideCard, decidePlan, deleteLearning, deleteRule, getState, getThread, runChat, toMessageDto, updateLearning } from "../services/marketing-agents/service.js";
@@ -68,6 +69,16 @@ export async function marketingAgentRoutes(app: FastifyInstance) {
   /** Site visits booked through WhatsApp; the team marks visited / no-show / cancelled. */
   app.get("/marketing-agents/visits", async (req) => ({ items: await listVisits(req.userId, parseBody(brandQuery, req.query).brandId) }));
   app.patch<{ Params: { id: string } }>("/marketing-agents/visits/:id", async (req) => updateVisit(req.userId, req.params.id, parseBody(visitUpdateSchema, req.body).status));
+
+  /** What buyers worry about, grouped from their WhatsApp messages. */
+  app.get("/marketing-agents/objections", async (req) => {
+    const { brandId } = parseBody(brandQuery, req.query);
+    await getState(req.userId, brandId); // access check
+    return { report: await latestObjections(brandId) };
+  });
+  app.post("/marketing-agents/objections", { config: { rateLimit: { max: 4, timeWindow: "1 minute" } } }, async (req) => ({
+    report: await refreshObjections(req.userId, parseBody(brandQuery, req.body).brandId),
+  }));
 
   /** Build and send this week's report now (it also goes out every Monday 9:00 India time). */
   app.post("/marketing-agents/report", { config: { rateLimit: { max: 3, timeWindow: "1 minute" } } }, async (req) =>

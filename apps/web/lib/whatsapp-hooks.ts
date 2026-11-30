@@ -25,6 +25,10 @@ export const useSaveWaSettings = (id: string) => {
   const refresh = useRefresh();
   return useMutation({ mutationFn: (b: WaSettingsInput) => apiFetch<WaNumberDto>(`/whatsapp/numbers/${id}`, { method: "PATCH", json: b }), onSuccess: refresh });
 };
+export const useMissedCallToken = (id: string) => {
+  const refresh = useRefresh();
+  return useMutation({ mutationFn: () => apiFetch<WaNumberDto>(`/whatsapp/numbers/${id}/missed-call-token`, { method: "POST" }), onSuccess: refresh });
+};
 export const useReplaceWaToken = (id: string) => {
   const refresh = useRefresh();
   return useMutation({ mutationFn: (accessToken: string) => apiFetch<WaNumberDto>(`/whatsapp/numbers/${id}/token`, { method: "PUT", json: { accessToken } }), onSuccess: refresh });

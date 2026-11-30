@@ -289,3 +289,101 @@ export function nextMondayMorning(now: Date): Date {
   }
   return new Date(target.getTime() - IST_MS);
 }
+
+/* ---------------------------- home-loan pre-check ---------------------------- */
+
+/**
+ * A quick, indicative home-loan eligibility check on WhatsApp. Five tap
+ * questions, points out of 100, and a deliberately low pass bar so most
+ * genuine buyers pass. It never shows a loan amount, EMI, interest rate or
+ * property price, and always says the bank makes the final decision.
+ */
+export interface LoanQuestion {
+  key: string;
+  text: string;
+  options: { id: string; title: string; points: number }[];
+}
+
+export const LOAN_QUESTIONS: LoanQuestion[] = [
+  {
+    key: "employment",
+    text: "1/5 What do you do?",
+    options: [
+      { id: "govt", title: "Govt employee", points: 30 },
+      { id: "private", title: "Private job", points: 25 },
+      { id: "business", title: "Business / self", points: 18 },
+      { id: "other", title: "Other / retired", points: 8 },
+    ],
+  },
+  {
+    key: "income",
+    text: "2/5 Your monthly take-home income?",
+    options: [
+      { id: "i1", title: "Below ₹25,000", points: 5 },
+      { id: "i2", title: "₹25,000 - ₹50,000", points: 15 },
+      { id: "i3", title: "₹50,000 - ₹1 lakh", points: 25 },
+      { id: "i4", title: "Above ₹1 lakh", points: 30 },
+    ],
+  },
+  {
+    key: "emis",
+    text: "3/5 Do you pay any loan EMIs now?",
+    options: [
+      { id: "none", title: "No EMIs", points: 20 },
+      { id: "some", title: "Small EMIs", points: 12 },
+      { id: "high", title: "Big EMIs", points: 3 },
+    ],
+  },
+  {
+    key: "age",
+    text: "4/5 Your age?",
+    options: [
+      { id: "a1", title: "21 - 35", points: 15 },
+      { id: "a2", title: "36 - 50", points: 12 },
+      { id: "a3", title: "51 - 60", points: 6 },
+      { id: "a4", title: "Above 60", points: 2 },
+    ],
+  },
+  {
+    key: "coapplicant",
+    text: "5/5 Can a family member apply with you (co-applicant)?",
+    options: [
+      { id: "yes", title: "Yes", points: 5 },
+      { id: "no", title: "No", points: 0 },
+    ],
+  },
+];
+
+export const DEFAULT_LOAN_THRESHOLD = 35;
+
+export function loanScore(answers: Record<string, string>): number {
+  return LOAN_QUESTIONS.reduce((sum, q) => sum + (q.options.find((o) => o.id === answers[q.key])?.points ?? 0), 0);
+}
+
+/** Next unanswered question, or null when all are answered. */
+export function nextLoanQuestion(answers: Record<string, string>): LoanQuestion | null {
+  return LOAN_QUESTIONS.find((q) => !answers[q.key]) ?? null;
+}
+
+/** "loan:<question>:<option>" from a tapped reply. */
+export function loanAnswerFromReply(replyId: string | null): { key: string; option: string } | null {
+  const m = replyId?.match(/^loan:([a-z]+):([a-z0-9]+)$/);
+  if (!m) return null;
+  const q = LOAN_QUESTIONS.find((x) => x.key === m[1]);
+  return q?.options.some((o) => o.id === m[2]) ? { key: m[1]!, option: m[2]! } : null;
+}
+
+export function loanResultText(eligible: boolean, bank: string): string {
+  return eligible
+    ? `✅ Good news! From your answers you look eligible for a ${bank} home loan. This is an indicative check; ${bank} makes the final decision after checking documents. Our team will help you with the whole loan process.`
+    : `Thanks! From your answers, adding a co-applicant (like your spouse or a parent) or a few extra documents can help your ${bank} home loan. Our team will call you and guide you step by step.`;
+}
+
+/* ----------------------------------- NRI ----------------------------------- */
+
+/** An NRI lead: a non-Indian WhatsApp number, or they said they live abroad. */
+export function isNri(waId: string, fields: Record<string, string>): boolean {
+  if (/^\d{8,15}$/.test(waId) && !waId.startsWith("91")) return true;
+  const v = `${fields.nri ?? ""} ${fields.residence ?? ""}`.toLowerCase();
+  return /\b(yes|nri|abroad|usa|us|uk|uae|dubai|gulf|canada|australia|singapore|qatar|kuwait|saudi|oman|germany)\b/.test(v);
+}
