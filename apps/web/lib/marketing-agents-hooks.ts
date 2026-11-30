@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CardDecisionInput, LearningStatus, MarketingAgentKey, MarketingMessageDto, MarketingStateDto, PerformanceDto } from "@catgpt/types";
+import type { TeamPlanDecisionInput, CardDecisionInput, LearningStatus, MarketingAgentKey, MarketingMessageDto, MarketingStateDto, PerformanceDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const KEY = "marketing-agents";
@@ -73,3 +73,12 @@ export const useMarkPosted = () =>
   useMutation({
     mutationFn: ({ id, mediaId }: { id: string; mediaId: string }) => apiFetch<MarketingMessageDto>(`/marketing-agents/messages/${id}/posted`, { method: "POST", json: { mediaId } }),
   });
+
+export const usePlanDecision = () => {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: TeamPlanDecisionInput }) =>
+      apiFetch<MarketingMessageDto>(`/marketing-agents/messages/${id}/plan`, { method: "POST", json: body }),
+    onSuccess: refresh,
+  });
+};

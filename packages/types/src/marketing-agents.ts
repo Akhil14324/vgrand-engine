@@ -6,7 +6,9 @@ import type { OutcomeLine } from "./ig-performance";
  * Pure data + rules shared by the API, the web page and tests.
  */
 
-export const MARKETING_AGENT_KEYS = ["analyst", "content", "ads", "lead", "reviewer"] as const;
+export const MARKETING_AGENT_KEYS = ["strategist", "analyst", "content", "ads", "lead", "reviewer"] as const;
+/** The agents that report to the Strategist. */
+export const TEAM_AGENT_KEYS = ["analyst", "content", "ads", "lead", "reviewer"] as const;
 export type MarketingAgentKey = (typeof MARKETING_AGENT_KEYS)[number];
 
 export interface MarketingAgentProfile {
@@ -25,6 +27,27 @@ export interface MarketingAgentProfile {
 }
 
 export const MARKETING_AGENTS: Record<MarketingAgentKey, MarketingAgentProfile> = {
+  strategist: {
+    key: "strategist",
+    name: "Aditya",
+    role: "Strategist",
+    tagline: "Leads the team. Plans, assigns, and reports to you.",
+    personality: "Calm, decisive, outcome-first. Thinks in leads, site visits and sales, never in likes.",
+    does: [
+      "Reads everything: Instagram performance, CRM leads, budget, every agent's decisions and learnings",
+      "Writes the plan: goal, diagnosis, priorities, KPI targets, and a brief for each agent",
+      "Gives every agent its brief once you approve the plan, so the whole team works from one context",
+      "Reports to you: what each agent did, the numbers, and what to change next",
+    ],
+    cannot: ["Run agents or spend on its own", "Approve its own plan", "Change budgets or your rules"],
+    memory: "The approved plan, every agent's decisions and learnings, past reports",
+    learns: "Compares each plan's KPI targets with what really happened, and adjusts the next plan",
+    starters: [
+      "Make a 2-week plan to get more qualified leads for Elite Homes",
+      "Give me this week's report",
+      "Our reels get likes but no enquiries. What should each agent do?",
+    ],
+  },
   analyst: {
     key: "analyst",
     name: "Chaitanya",
@@ -238,6 +261,45 @@ export interface PredictionCardDto extends PredictionCard {
   outcome?: { d1?: OutcomeLine[]; d7?: OutcomeLine[] } | null;
 }
 
+/* ------------------------------ strategy plan ------------------------------ */
+
+export const teamPlanSchema = z.object({
+  title: z.string().trim().min(1).max(140),
+  goal: z.string().trim().min(1).max(500),
+  horizon: z.string().trim().min(1).max(60),
+  diagnosis: z.string().trim().min(1).max(1500),
+  priorities: z.array(z.string().trim().min(1).max(300)).min(1).max(5),
+  kpis: z
+    .array(z.object({ metric: z.string().trim().min(1).max(80), target: z.string().trim().min(1).max(80), basis: z.enum(PREDICTION_BASES) }))
+    .max(6)
+    .default([]),
+  assignments: z
+    .array(z.object({ agent: z.enum(TEAM_AGENT_KEYS), brief: z.string().trim().min(5).max(800), why: z.string().trim().max(400).default("") }))
+    .min(1)
+    .max(8),
+});
+export type TeamPlan = z.infer<typeof teamPlanSchema>;
+
+export const TEAM_PLAN_STATES = ["proposed", "approved", "rejected", "superseded"] as const;
+export type TeamPlanState = (typeof TEAM_PLAN_STATES)[number];
+
+export interface TeamPlanDto extends TeamPlan {
+  state: TeamPlanState;
+  rejectReason: string | null;
+  approvedAt: string | null;
+}
+
+export const teamPlanDecisionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("approve") }),
+  z.object({ action: z.literal("reject"), reason: z.string().trim().min(2, "Say why, so the Strategist learns").max(600) }),
+]);
+export type TeamPlanDecisionInput = z.infer<typeof teamPlanDecisionSchema>;
+
+/** One agent's part of the active plan, as written into its instructions. */
+export function briefFor(plan: TeamPlan, agent: MarketingAgentKey): string[] {
+  return plan.assignments.filter((a) => a.agent === agent).map((a) => (a.why ? `${a.brief} (why: ${a.why})` : a.brief));
+}
+
 /* --------------------------------- chat ---------------------------------- */
 
 export interface WebSourceDto {
@@ -255,6 +317,8 @@ export interface MarketingMessageDto {
   error: string | null;
   sources: WebSourceDto[];
   card: PredictionCardDto | null;
+  /** A strategy plan proposed by the Strategist. */
+  plan: TeamPlanDto | null;
   /** Corrections made by the hard-rule guard, shown under the answer. */
   guardNotes: string[];
   createdAt: string;
@@ -286,6 +350,8 @@ export interface MarketingStateDto {
   decisions: MarketingDecisionDto[];
   threads: MarketingThreadDto[];
   spend: MarketingSpendDto;
+  /** The plan the owner approved most recently, with the message it came from. */
+  activePlan: (TeamPlanDto & { messageId: string }) | null;
 }
 
 /** One NDJSON line of the chat stream. */

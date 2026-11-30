@@ -79,6 +79,8 @@ describe("buildSystemPrompt", () => {
     decisions: [],
     crm: null,
     performance: null,
+    plan: null,
+    team: null,
     today: "Sunday, 29 November 2026",
     webSearch: false,
   };
@@ -114,5 +116,46 @@ describe("claudeCostUsd", () => {
     const { claudeCostUsd } = await import("./llm.js");
     expect(claudeCostUsd("claude-opus-5-5", { input_tokens: 1_000_000, output_tokens: 100_000, server_tool_use: { web_search_requests: 3 } })).toBeCloseTo(4 + 2 + 0.03);
     expect(claudeCostUsd("unknown-model", { input_tokens: 1000, output_tokens: 1000 })).toBe(0);
+  });
+});
+
+describe("strategist and team plan", () => {
+  const plan = {
+    title: "Leads from reels",
+    goal: "15 qualified leads in 2 weeks",
+    horizon: "next 2 weeks",
+    diagnosis: "Reels get reach but have no call to action.",
+    priorities: ["Add a WhatsApp CTA to every reel"],
+    kpis: [{ metric: "Qualified leads", target: "15", basis: "guess" }],
+    assignments: [
+      { agent: "content", brief: "Three Telugu reels with a WhatsApp CTA", why: "turn reach into enquiries" },
+      { agent: "lead", brief: "Reply within 1 minute and ask budget range", why: "" },
+    ],
+  };
+  const ctx = { brandName: "Elite Homes", brandSummary: "", ownerRules: [], learnings: [], decisions: [], crm: null, performance: null, team: null, plan: null, today: "today", webSearch: false };
+
+  it("validates a plan and rejects the strategist assigning itself", async () => {
+    const { teamPlanSchema } = await import("@catgpt/types");
+    expect(teamPlanSchema.safeParse(plan).success).toBe(true);
+    expect(teamPlanSchema.safeParse({ ...plan, assignments: [{ agent: "strategist", brief: "do everything" }] }).success).toBe(false);
+  });
+
+  it("gives each agent only its own brief", async () => {
+    const { briefFor, teamPlanSchema } = await import("@catgpt/types");
+    const p = teamPlanSchema.parse(plan);
+    expect(briefFor(p, "content")).toEqual(["Three Telugu reels with a WhatsApp CTA (why: turn reach into enquiries)"]);
+    expect(briefFor(p, "lead")).toEqual(["Reply within 1 minute and ask budget range"]);
+    expect(briefFor(p, "ads")).toEqual([]);
+  });
+
+  it("puts the brief in a team agent's prompt and the plan format in the strategist's", () => {
+    const withPlan = { ...ctx, plan: { title: plan.title, goal: plan.goal, horizon: plan.horizon, priorities: plan.priorities, brief: ["Three Telugu reels"], full: null } };
+    const content = buildSystemPrompt("content", withPlan);
+    expect(content).toContain("TEAM PLAN from Aditya");
+    expect(content).toContain("YOUR BRIEF:\n- Three Telugu reels");
+    const lead = buildSystemPrompt("strategist", { ...ctx, plan: null, team: "spend ok" });
+    expect(lead).toContain("```plan");
+    expect(lead).toContain("ACTIVE PLAN: none approved yet.");
+    expect(lead).toContain("TEAM ACTIVITY:\nspend ok");
   });
 });

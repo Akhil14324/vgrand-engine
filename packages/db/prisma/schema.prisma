@@ -1746,6 +1746,8 @@ model MarketingMessage {
   sources    Json            @default("[]")
   /// Prediction card (+ state, review, reelId) when the content agent proposes a draft.
   card       Json?
+  /// Strategy plan (+ state) when the Strategist proposes one. The latest "approved" one is the team's active plan.
+  plan       Json?
   guardNotes Json            @default("[]")
   /// Model spend for this turn (answer + review), USD at list price.
   costUsd    Float           @default(0)

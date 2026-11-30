@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, X } from "lucide-react";
-import { MARKETING_AGENTS, MARKETING_AGENT_KEYS, type MarketingAgentKey, type MarketingAgentStatusDto } from "@catgpt/types";
+import { MARKETING_AGENTS, MARKETING_AGENT_KEYS, TEAM_AGENT_KEYS, type MarketingAgentKey, type MarketingAgentStatusDto } from "@catgpt/types";
 import { cn } from "@/lib/utils";
 import { AGENT_LOOK } from "./agent-visuals";
 
@@ -20,40 +20,43 @@ export function AgentAvatar({ agent, size = "md", working = false }: { agent: Ma
 
 const dot = (s?: MarketingAgentStatusDto) => (s ? (s.ready ? "bg-emerald-500" : "bg-amber-500") : "bg-muted-foreground/40");
 
-/** Vertical agent list for the left sidebar (desktop). */
+/** Vertical agent list for the left sidebar: the Strategist on top, the team reporting to it. */
 export function AgentRail({ selected, onSelect, statuses }: { selected: MarketingAgentKey; onSelect: (k: MarketingAgentKey) => void; statuses: MarketingAgentStatusDto[] }) {
+  const row = (k: MarketingAgentKey, sub: string) => {
+    const a = MARKETING_AGENTS[k];
+    const s = statuses.find((x) => x.key === k);
+    const active = k === selected;
+    return (
+      <button
+        key={k}
+        type="button"
+        onClick={() => onSelect(k)}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "group flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors",
+          active ? cn("shadow-sm ring-1", AGENT_LOOK[k].soft, AGENT_LOOK[k].ring) : "hover:bg-accent",
+        )}
+      >
+        <AgentAvatar agent={k} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-semibold">{a.name}</span>
+            <span className={cn("size-1.5 shrink-0 rounded-full", dot(s))} title={s?.label} />
+          </span>
+          <span className={cn("block truncate text-xs", active ? AGENT_LOOK[k].text : "text-muted-foreground")}>
+            {sub}
+            {s && !s.ready ? " · needs setup" : s?.label === "Advice only" ? " · advice only" : ""}
+          </span>
+        </span>
+      </button>
+    );
+  };
   return (
     <nav aria-label="Agents" className="space-y-1 p-2">
-      <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Your team</div>
-      {MARKETING_AGENT_KEYS.map((k) => {
-        const a = MARKETING_AGENTS[k];
-        const s = statuses.find((x) => x.key === k);
-        const active = k === selected;
-        return (
-          <button
-            key={k}
-            type="button"
-            onClick={() => onSelect(k)}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "group flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors",
-              active ? cn("shadow-sm ring-1", AGENT_LOOK[k].soft, AGENT_LOOK[k].ring) : "hover:bg-accent",
-            )}
-          >
-            <AgentAvatar agent={k} />
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold">{a.name}</span>
-                <span className={cn("size-1.5 shrink-0 rounded-full", dot(s))} title={s?.label} />
-              </span>
-              <span className={cn("block truncate text-xs", active ? AGENT_LOOK[k].text : "text-muted-foreground")}>
-                {a.role}
-                {s && !s.ready ? " · needs setup" : s?.label === "Advice only" ? " · advice only" : ""}
-              </span>
-            </span>
-          </button>
-        );
-      })}
+      <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Lead · reports to you</div>
+      {row("strategist", "Strategist")}
+      <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Reports to {MARKETING_AGENTS.strategist.name}</div>
+      <div className="ml-4 space-y-1 border-l pl-2">{TEAM_AGENT_KEYS.map((k) => row(k, MARKETING_AGENTS[k].role))}</div>
     </nav>
   );
 }

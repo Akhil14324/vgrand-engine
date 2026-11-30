@@ -9,6 +9,9 @@ import {
   extractBlock,
   guardPrices,
   predictionCardSchema,
+  briefFor,
+  teamPlanSchema,
+  TEAM_AGENT_KEYS,
   proposedLearningSchema,
   reviewBriefByCode,
   threadTitle,
@@ -24,6 +27,8 @@ import {
   type MarketingStreamEvent,
   type PredictionCard,
   type PredictionCardDto,
+  type TeamPlanDecisionInput,
+  type TeamPlanDto,
   type ReviewVerdict,
   type WebSourceDto,
 } from "@catgpt/types";
@@ -50,6 +55,7 @@ export function toMessageDto(m: MarketingMessage): MarketingMessageDto {
     sources: (m.sources as unknown as WebSourceDto[]) ?? [],
     card: (m.card as unknown as PredictionCardDto | null) ?? null,
     guardNotes: (m.guardNotes as unknown as string[]) ?? [],
+    plan: (m.plan as unknown as TeamPlanDto | null) ?? null,
     createdAt: m.createdAt.toISOString(),
   };
 }
@@ -68,6 +74,7 @@ function agentStatuses(): MarketingAgentStatusDto[] {
     notes: provider ? notes : [noModel, ...notes],
   });
   return [
+    base("strategist", ["Leads the team and reports to you", "Reads Instagram, CRM, budget and every agent's work"]),
     base("analyst", [
       provider === "claude" ? "Live web search: on" : "Live web search needs Claude (ANTHROPIC_API_KEY)",
       "CRM leads: connected",
@@ -125,6 +132,7 @@ export async function getState(userId: string, brandId: string): Promise<Marketi
     decisions: decisions.map((d) => ({ id: d.id, agent: d.agent as MarketingAgentKey, action: d.action, reason: d.reason, createdAt: iso(d.createdAt) })),
     threads: threads.map((t) => ({ id: t.id, agent: t.agent as MarketingAgentKey, title: t.title, updatedAt: iso(t.updatedAt) })),
     spend,
+    activePlan: await activePlan(brandId),
   };
 }
 
@@ -173,6 +181,69 @@ async function logDecision(brandId: string, agent: MarketingAgentKey, action: st
   await prisma.marketingDecision.create({ data: { brandId, agent, action, reason, userId, data } });
 }
 
+/* --------------------------------- plans ---------------------------------- */
+
+const APPROVED = { path: ["state"], equals: "approved" } as const;
+
+/** The plan the owner approved most recently for this brand. */
+export async function activePlan(brandId: string): Promise<(TeamPlanDto & { messageId: string }) | null> {
+  const m = await prisma.marketingMessage.findFirst({ where: { thread: { brandId }, plan: APPROVED }, orderBy: { createdAt: "desc" }, select: { id: true, plan: true } });
+  return m ? { ...(m.plan as unknown as TeamPlanDto), messageId: m.id } : null;
+}
+
+function planText(p: TeamPlanDto): string {
+  return [
+    `"${p.title}" (${p.horizon}), approved ${p.approvedAt?.slice(0, 10) ?? ""}`,
+    `Goal: ${p.goal}`,
+    `Priorities: ${p.priorities.join("; ")}`,
+    `KPI targets: ${p.kpis.map((k) => `${k.metric} ${k.target} (${k.basis})`).join("; ") || "none"}`,
+    ...p.assignments.map((a) => `- ${MARKETING_AGENTS[a.agent].name} (${a.agent}): ${a.brief}`),
+  ].join("\n");
+}
+
+/** Strategist only: what each agent has been asked lately, and the budget. */
+async function teamActivity(brandId: string): Promise<string> {
+  const since = new Date(Date.now() - 14 * 86_400_000);
+  const [threads, spend] = await Promise.all([
+    prisma.marketingThread.findMany({ where: { brandId, updatedAt: { gte: since } }, orderBy: { updatedAt: "desc" }, take: 30, select: { agent: true, title: true, updatedAt: true } }),
+    monthSpend(brandId),
+  ]);
+  const lines = TEAM_AGENT_KEYS.map((k) => {
+    const t = threads.filter((x) => x.agent === k).slice(0, 4);
+    return `- ${MARKETING_AGENTS[k].name} (${k}): ${t.length ? t.map((x) => `"${x.title}"`).join(", ") : "no chats in the last 14 days"}`;
+  });
+  return [`AI-tools spend this month: ₹${spend.totalInr} of ₹${spend.budgetInr}${spend.over ? " (OVER BUDGET)" : ""}.`, "Recent chats per agent (last 14 days):", ...lines].join("\n");
+}
+
+export async function decidePlan(userId: string, messageId: string, input: TeamPlanDecisionInput): Promise<MarketingMessageDto> {
+  const msg = await prisma.marketingMessage.findUnique({ where: { id: messageId }, include: { thread: true } });
+  if (!msg || msg.thread.userId !== userId) throw notFound("Plan not found");
+  const brandId = msg.thread.brandId;
+  await crmBrand(userId, brandId, { manage: true });
+  const plan = msg.plan as unknown as TeamPlanDto | null;
+  if (!plan) throw notFound("Plan not found");
+  if (plan.state !== "proposed") throw badRequest(`This plan is already ${plan.state}`);
+
+  let next: TeamPlanDto;
+  if (input.action === "approve") {
+    // One active plan per brand: the previous one is superseded.
+    const old = await prisma.marketingMessage.findMany({ where: { thread: { brandId }, plan: APPROVED }, select: { id: true, plan: true } });
+    for (const o of old) {
+      await prisma.marketingMessage.update({ where: { id: o.id }, data: { plan: { ...(o.plan as object), state: "superseded" } } });
+    }
+    next = { ...plan, state: "approved", approvedAt: new Date().toISOString() };
+    await logDecision(brandId, "strategist", "plan.approved", `Owner approved "${plan.title}" (${plan.horizon}). Briefs sent to ${[...new Set(plan.assignments.map((a) => MARKETING_AGENTS[a.agent].name))].join(", ")}.`, userId, { messageId });
+  } else {
+    next = { ...plan, state: "rejected", rejectReason: input.reason };
+    await prisma.marketingLearning.create({
+      data: { brandId, agent: "strategist", text: `Owner rejected plan "${plan.title}": ${input.reason}`, evidence: `Plan goal: ${plan.goal}`, confidence: "medium", status: "observation", source: "correction" },
+    });
+    await logDecision(brandId, "strategist", "plan.rejected", `Owner rejected "${plan.title}": ${input.reason}`, userId, { messageId });
+  }
+  const saved = await prisma.marketingMessage.update({ where: { id: messageId }, data: { plan: next as unknown as object } });
+  return toMessageDto(saved);
+}
+
 /* --------------------------------- context -------------------------------- */
 
 async function crmSnapshot(brandId: string): Promise<string | null> {
@@ -190,13 +261,16 @@ async function crmSnapshot(brandId: string): Promise<string | null> {
 }
 
 async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<AgentContext> {
-  const [brand, rules, learnings, decisions, crm, performance] = await Promise.all([
+  const lead = agent === "strategist";
+  const [brand, rules, learnings, decisions, crm, performance, plan, team] = await Promise.all([
     prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, summary: true } }),
     prisma.marketingRule.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
     prisma.marketingLearning.findMany({ where: { brandId, status: { not: "rejected" } }, orderBy: { updatedAt: "desc" }, take: 40 }),
-    prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 12 }),
-    agent === "analyst" || agent === "ads" ? crmSnapshot(brandId) : Promise.resolve(null),
+    prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: lead ? 40 : 12 }),
+    lead || agent === "analyst" || agent === "ads" ? crmSnapshot(brandId) : Promise.resolve(null),
     performanceContext(brandId).catch(() => null),
+    activePlan(brandId),
+    lead ? teamActivity(brandId) : Promise.resolve(null),
   ]);
   return {
     brandName: brand.name,
@@ -206,12 +280,18 @@ async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<
     decisions: decisions.map((d) => ({ agent: d.agent, action: d.action, reason: d.reason, at: d.createdAt.toISOString().slice(0, 10) })),
     crm,
     performance,
+    plan: plan
+      ? { title: plan.title, goal: plan.goal, horizon: plan.horizon, priorities: plan.priorities, brief: briefFor(plan, agent), full: lead ? planText(plan) : null }
+      : null,
+    team,
     today: new Date().toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Kolkata" }),
     webSearch: agent === "analyst" && agentProvider() === "claude",
   };
 }
 
 function historyText(m: MarketingMessage): string {
+  const plan = m.plan as unknown as TeamPlanDto | null;
+  if (plan) return `${m.text}\n\n[Plan "${plan.title}" - ${plan.state}${plan.rejectReason ? `, rejected because: ${plan.rejectReason}` : ""}]`;
   const card = m.card as unknown as PredictionCardDto | null;
   if (!card) return m.text;
   return `${m.text}\n\n[Prediction card "${card.title}" - ${card.state}${card.stopReason ? `, stopped because: ${card.stopReason}` : ""}]`;
@@ -291,7 +371,8 @@ export async function runChat(userId: string, input: MarketingChatInput, send: (
     // Pull structured blocks out of the visible answer.
     let cost = reply.costUsd;
     const withCard = extractBlock(reply.text, "prediction");
-    const withLearning = extractBlock(withCard.text, "learning");
+    const withPlan = extractBlock(withCard.text, "plan");
+    const withLearning = extractBlock(withPlan.text, "learning");
     const guarded = guardPrices(withLearning.text);
     const guardNotes = [...guarded.notes];
 
@@ -323,6 +404,17 @@ export async function runChat(userId: string, input: MarketingChatInput, send: (
       }
     }
 
+    let plan: TeamPlanDto | null = null;
+    if (withPlan.json && input.agent === "strategist") {
+      const parsed = teamPlanSchema.safeParse(withPlan.json);
+      if (parsed.success && !guardPrices(JSON.stringify(parsed.data)).notes.length) {
+        plan = { ...parsed.data, state: "proposed", rejectReason: null, approvedAt: null };
+        await logDecision(input.brandId, "strategist", "plan.proposed", `Proposed "${parsed.data.title}" (${parsed.data.horizon}) with ${parsed.data.assignments.length} assignments`, userId, { messageId: agentMsg.id });
+      } else {
+        guardNotes.push("The Strategist's plan was malformed or contained a price, so it was not shown. Ask for the plan again.");
+      }
+    }
+
     if (withLearning.json) {
       const l = proposedLearningSchema.safeParse(withLearning.json);
       if (l.success && !guardPrices(l.data.text).notes.length) {
@@ -336,7 +428,7 @@ export async function runChat(userId: string, input: MarketingChatInput, send: (
 
     const done = await prisma.marketingMessage.update({
       where: { id: agentMsg.id },
-      data: { text: guarded.text, thoughts: reply.thoughts, status: "done", costUsd: cost, sources: reply.sources as object[], card: card ? (card as unknown as object) : undefined, guardNotes },
+      data: { text: guarded.text, thoughts: reply.thoughts, status: "done", costUsd: cost, sources: reply.sources as object[], card: card ? (card as unknown as object) : undefined, plan: plan ? (plan as unknown as object) : undefined, guardNotes },
     });
     send({ type: "done", message: toMessageDto(done) });
   } catch (err) {

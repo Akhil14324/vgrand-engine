@@ -13,6 +13,7 @@ import { useMarketingThread } from "@/lib/marketing-agents-hooks";
 import { cn } from "@/lib/utils";
 import { AgentAvatar, AgentProfile } from "./agent-roster";
 import { AGENT_LOOK } from "./agent-visuals";
+import { PlanView } from "./plan-card";
 import { PredictionCard } from "./prediction-card";
 
 interface Live {
@@ -29,6 +30,8 @@ export function AgentChat({
   threads,
   status,
   toolbar,
+  seed,
+  onHandOff,
 }: {
   brandId: string;
   agent: MarketingAgentKey;
@@ -36,15 +39,18 @@ export function AgentChat({
   status?: MarketingAgentStatusDto;
   /** Extra header buttons (e.g. the insights toggle on small screens). */
   toolbar?: React.ReactNode;
+  /** Opens a new chat with this message ready to send (a hand-off from the Strategist's plan). */
+  seed?: string;
+  onHandOff?: (agent: MarketingAgentKey, text: string) => void;
 }) {
   const [about, setAbout] = useState(false);
   const qc = useQueryClient();
   const mine = threads.filter((t) => t.agent === agent);
-  const [threadId, setThreadId] = useState<string | null>(mine[0]?.id ?? null);
+  const [threadId, setThreadId] = useState<string | null>(seed ? null : (mine[0]?.id ?? null));
   const thread = useMarketingThread(threadId);
   const [messages, setMessages] = useState<MarketingMessageDto[]>([]);
   const [live, setLive] = useState<Live | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(seed ?? "");
   const [error, setError] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const profile = MARKETING_AGENTS[agent];
@@ -160,6 +166,7 @@ export function AgentChat({
                     <p key={n} className="mt-2 flex gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-violet-600" />{n}</p>
                   ))}
                   {m.card && <PredictionCard brandId={brandId} messageId={m.id} card={m.card} onChanged={replace} />}
+                  {m.plan && <PlanView plan={m.plan} messageId={m.id} onChanged={replace} onHandOff={onHandOff} />}
                 </>
               )}
             </AgentBubble>

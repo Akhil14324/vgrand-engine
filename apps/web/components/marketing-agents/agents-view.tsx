@@ -71,8 +71,19 @@ function Workspace() {
 }
 
 function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnType<typeof useMarketingState>["data"]> }) {
-  const [agent, setAgent] = useState<MarketingAgentKey>("content");
+  const [agent, setAgent] = useState<MarketingAgentKey>("strategist");
   const [panel, setPanel] = useState(false);
+  // A hand-off from the plan opens that agent with the brief ready to send (never sent automatically).
+  const [handoff, setHandoff] = useState<{ agent: MarketingAgentKey; text: string; n: number } | null>(null);
+  const handOff = (to: MarketingAgentKey, text: string) => {
+    setHandoff({ agent: to, text, n: Date.now() });
+    setAgent(to);
+    setPanel(false);
+  };
+  const select = (k: MarketingAgentKey) => {
+    setHandoff(null);
+    setAgent(k);
+  };
   const status = state.agents.find((a) => a.key === agent);
 
   useEffect(() => {
@@ -86,7 +97,7 @@ function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnTy
     <div className="flex min-h-0 flex-1">
       <aside className="hidden w-60 shrink-0 flex-col border-r bg-muted/20 md:flex">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <AgentRail selected={agent} onSelect={setAgent} statuses={state.agents} />
+          <AgentRail selected={agent} onSelect={select} statuses={state.agents} />
         </div>
         <p className="border-t px-3 py-2 text-[11px] leading-snug text-muted-foreground">
           They think out loud, predict before they make, and never post without you.
@@ -96,7 +107,7 @@ function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnTy
 
       <main className="flex min-w-0 flex-1 flex-col">
         <div className="md:hidden">
-          <AgentChips selected={agent} onSelect={setAgent} statuses={state.agents} />
+          <AgentChips selected={agent} onSelect={select} statuses={state.agents} />
         </div>
         {!state.provider && (
           <div className="border-b bg-amber-500/10 px-4 py-2 text-xs">No AI model is configured on the server. Add <code>ANTHROPIC_API_KEY</code> to the API service in Railway to switch the agents on.</div>
@@ -104,7 +115,9 @@ function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnTy
         <div className="min-h-0 flex-1">
           {/* Keyed so each agent opens its own latest chat. */}
           <AgentChat
-            key={agent}
+            key={`${agent}-${handoff?.agent === agent ? handoff.n : 0}`}
+            seed={handoff?.agent === agent ? handoff.text : undefined}
+            onHandOff={handOff}
             brandId={brandId}
             agent={agent}
             threads={state.threads}
@@ -119,7 +132,7 @@ function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnTy
       </main>
 
       <aside className="hidden w-[380px] shrink-0 border-l xl:flex">
-        <MemoryPanel state={state} />
+        <MemoryPanel state={state} onHandOff={handOff} />
       </aside>
 
       {panel && (
@@ -129,7 +142,7 @@ function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnTy
               <span className="text-sm font-semibold">Performance &amp; memory</span>
               <Button size="icon" variant="ghost" onClick={() => setPanel(false)} aria-label="Close"><X /></Button>
             </div>
-            <div className="flex min-h-0 flex-1"><MemoryPanel state={state} /></div>
+            <div className="flex min-h-0 flex-1"><MemoryPanel state={state} onHandOff={handOff} /></div>
           </div>
         </div>
       )}

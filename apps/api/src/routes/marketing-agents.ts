@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { cardDecisionSchema, learningUpdateSchema, markPostedSchema, marketingChatSchema, marketingRuleSchema, type MarketingStreamEvent } from "@catgpt/types";
+import { cardDecisionSchema, learningUpdateSchema, markPostedSchema, marketingChatSchema, marketingRuleSchema, teamPlanDecisionSchema, type MarketingStreamEvent } from "@catgpt/types";
 import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
 import { getPerformance, markPosted, refreshPerformance } from "../services/marketing-agents/performance.js";
-import { addRule, decideCard, deleteLearning, deleteRule, getState, getThread, runChat, toMessageDto, updateLearning } from "../services/marketing-agents/service.js";
+import { addRule, decideCard, decidePlan, deleteLearning, deleteRule, getState, getThread, runChat, toMessageDto, updateLearning } from "../services/marketing-agents/service.js";
 
 const brandQuery = z.object({ brandId: z.string().min(1) });
 
@@ -53,6 +53,11 @@ export async function marketingAgentRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>("/marketing-agents/messages/:id/decision", async (req) =>
     decideCard(req.userId, req.params.id, parseBody(cardDecisionSchema, req.body)),
+  );
+
+  /** Owner approves or rejects the Strategist's plan. Approving sends each agent its brief. */
+  app.post<{ Params: { id: string } }>("/marketing-agents/messages/:id/plan", async (req) =>
+    decidePlan(req.userId, req.params.id, parseBody(teamPlanDecisionSchema, req.body)),
   );
 
   /** Real post numbers (day 1 / day 7), competitor benchmarks, forecasts and the prediction track record. */

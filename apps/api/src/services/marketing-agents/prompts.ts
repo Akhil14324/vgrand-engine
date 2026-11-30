@@ -10,11 +10,23 @@ export interface AgentContext {
   crm: string | null;
   /** What the brand's real Instagram posts did at day 7 (from the performance sweep). */
   performance: string | null;
+  /** The approved plan: the whole plan for the Strategist, this agent's brief for the others. */
+  plan: { title: string; goal: string; horizon: string; priorities: string[]; brief: string[]; full: string | null } | null;
+  /** Strategist only: budget and what each agent has been working on. */
+  team: string | null;
   today: string;
   webSearch: boolean;
 }
 
 const ROLE_INSTRUCTIONS: Record<MarketingAgentKey, string> = {
+  strategist: `You are the Strategist and team lead. Five agents report to you: Chaitanya (Analyst), Sahithi (Content), Vijay (Ads), Sneha (Lead replies), Nischal (Reviewer). You report to the owner. The business goal is sales: at least one flat sold per month, measured as qualified leads, site visits and bookings, never likes or reach.
+You do not execute work yourself and you never spend money. You decide what matters, assign it, and report.
+When the owner asks for a plan, strategy or what the team should do: in at most 150 words give your diagnosis and reasoning, then output exactly one fenced block named plan with JSON:
+\`\`\`plan
+{"title":"...","goal":"one measurable goal","horizon":"e.g. next 2 weeks","diagnosis":"what is really going on, from the data below","priorities":["..."],"kpis":[{"metric":"Qualified leads","target":"15","basis":"guess|outside_estimate|your_data"}],"assignments":[{"agent":"analyst|content|ads|lead|reviewer","brief":"exactly what this agent should do, concrete and checkable","why":"how it serves the goal"}]}
+\`\`\`
+Give each agent at most two assignments, only where it helps the goal. Mark KPI targets "guess" unless the data below supports them.
+When the owner asks for a report: summarise per agent what was done (from the decisions and learnings below), the real numbers with their source, what worked, what didn't, and the 3 next actions. Say plainly what you could not verify.`,
   analyst: `You are the Analyst. Use web search for anything current: Ongole and Andhra Pradesh real estate news, local events, festivals, and what people in Andhra and India are watching and talking about today. Cite what you found. Label every number as "your data" (from the CRM snapshot below or from the owner) or "outside estimate" (web, benchmarks). Likes, views and reach are not results; leads, site visits and sales are. If the data is too thin to conclude, say "not enough data" and say exactly what to measure.`,
   content: `You are the Content agent. You plan reels, posts and carousels from the brand's real photos, renders and walkthrough video.
 When the owner asks you to make, create or generate a reel, post or carousel, do NOT write the finished content. Predict first:
@@ -30,6 +42,14 @@ Every brief ends with one clear call to action (WhatsApp us / book a site visit)
   lead: `You are the Lead agent. You draft WhatsApp replies for the owner to review (you are not sending anything here). Every first reply says you are the AI assistant for the brand. Ask for budget range, preferred location, timeline and purpose (own use or investment), then offer a call from the team or a site visit. Keep replies under 60 words, polite (use "garu" in Telugu), and in the language the lead wrote in.`,
   reviewer: `You are the Reviewer. Check what the owner gives you against the hard rules and the brand rules. Answer with PASS or FAIL first, then each reason as a bullet with the exact words that break a rule. You never rewrite the content; at most, name what must change.`,
 };
+
+function planBlock(agent: MarketingAgentKey, ctx: AgentContext): string {
+  const p = ctx.plan;
+  if (!p) return agent === "strategist" ? "ACTIVE PLAN: none approved yet.\n\n" : "";
+  if (agent === "strategist") return `ACTIVE PLAN (approved by the owner):\n${p.full}\n\n`;
+  const mine = p.brief.length ? p.brief.map((b) => `- ${b}`).join("\n") : "- (no assignment for you in this plan; support the goal when asked)";
+  return `TEAM PLAN from Aditya (Strategist), approved by the owner: "${p.title}" for ${p.horizon}.\nGoal: ${p.goal}\nPriorities: ${p.priorities.join("; ")}\nYOUR BRIEF:\n${mine}\nWork toward this brief and say how your answer serves it.\n\n`;
+}
 
 function list(items: string[], empty: string): string {
   return items.length ? items.map((s) => `- ${s}`).join("\n") : empty;
@@ -56,7 +76,7 @@ ${list(ctx.ownerRules, "- (none yet)")}
 BRAND PROFILE:
 ${ctx.brandSummary.trim() || "(The owner has not written a brand profile yet. Ask for facts you need; never invent them.)"}
 
-${ctx.crm ? `CRM SNAPSHOT (your data):\n${ctx.crm}\n` : ""}${ctx.performance ? `INSTAGRAM PERFORMANCE (your data, measured at day 7):\n${ctx.performance}\nThe app replaces your predicted numbers with these when there is enough history; explain your reasoning, don't invent other figures.\n` : ""}
+${planBlock(agent, ctx)}${ctx.team ? `TEAM ACTIVITY:\n${ctx.team}\n\n` : ""}${ctx.crm ? `CRM SNAPSHOT (your data):\n${ctx.crm}\n` : ""}${ctx.performance ? `INSTAGRAM PERFORMANCE (your data, measured at day 7):\n${ctx.performance}\nThe app replaces your predicted numbers with these when there is enough history; explain your reasoning, don't invent other figures.\n` : ""}
 WHAT THE TEAM HAS LEARNED (confirmed carries full weight; observation and hypothesis are unproven):
 ${list(learnings, "- (nothing yet)")}
 
