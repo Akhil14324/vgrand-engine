@@ -45,6 +45,7 @@ import { igWebhookRoutes } from "./routes/ig-webhook.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
 import { crmRoutes } from "./routes/crm.js";
 import { marketingAgentRoutes } from "./routes/marketing-agents.js";
+import { seoRoutes } from "./routes/seo.js";
 import { whatsappWebhookRoutes } from "./routes/whatsapp-webhook.js";
 import { missedCallWebhookRoutes } from "./routes/missed-call-webhook.js";
 
@@ -167,6 +168,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(whatsappRoutes);
   await app.register(crmRoutes);
   await app.register(marketingAgentRoutes);
+  await app.register(seoRoutes);
   await app.register(whatsappWebhookRoutes);
   await app.register(missedCallWebhookRoutes);
   await app.register(socialCallbackRoutes);

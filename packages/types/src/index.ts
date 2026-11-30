@@ -1151,3 +1151,4 @@ export * from "./crm";
 export * from "./marketing-agents";
 export * from "./ig-performance";
 export * from "./lead-funnel";
+export * from "./seo";

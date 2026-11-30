@@ -84,6 +84,8 @@ model Brand {
   trackingLinks       TrackingLink[]
   siteVisits          SiteVisit[]
   objectionReports    ObjectionReport[]
+  seoSite             SeoSite?
+  seoReports          SeoReport[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -1922,4 +1924,28 @@ model ObjectionReport {
   createdAt DateTime @default(now())
 
   @@index([brandId, createdAt(sort: Desc)])
+}
+
+/// The brand's website for the Local SEO module.
+model SeoSite {
+  id        String   @id @default(uuid())
+  brandId   String   @unique
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  url       String
+  city      String
+  updatedAt DateTime @updatedAt
+}
+
+/// One audit or keyword run. Rows are kept so progress over time is visible.
+model SeoReport {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// audit | keywords
+  kind      String
+  data      Json?
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([brandId, kind, createdAt(sort: Desc)])
 }
