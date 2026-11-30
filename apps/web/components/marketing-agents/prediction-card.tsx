@@ -44,7 +44,7 @@ export function PredictionCard({ brandId, messageId, card, onChanged }: { brandI
           <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Prediction · {card.format}</div>
           <div className="font-display font-semibold leading-snug">{card.title}</div>
         </div>
-        <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold", CONF[card.confidence])}>{card.confidence} confidence</span>
+        <span className={cn("shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold", CONF[card.confidence])}>{card.confidence}</span>
       </div>
 
       <div className="space-y-3 px-4 py-3 text-sm">

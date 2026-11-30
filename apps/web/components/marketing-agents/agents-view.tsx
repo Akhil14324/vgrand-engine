@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Bot, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Bot, PanelRight, Wallet, X } from "lucide-react";
 import type { MarketingAgentKey, MarketingSpendDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
@@ -14,73 +14,125 @@ import { useBrands } from "@/lib/hooks";
 import { useMarketingState } from "@/lib/marketing-agents-hooks";
 import { cn } from "@/lib/utils";
 import { AgentChat } from "./agent-chat";
-import { AgentRoster } from "./agent-roster";
+import { AgentChips, AgentRail } from "./agent-roster";
 import { MemoryPanel } from "./memory-panel";
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiRequestError ? e.message : fallback);
 
+/**
+ * Full-height workspace, no page scroll: agents on the left, the chat in the
+ * middle (always on screen), performance and memory on the right. On smaller
+ * screens the agents become chips and the right panel opens as a drawer.
+ */
 export function MarketingAgentsView() {
   return (
     <RequireAuth>
-      <div className="app-safe-screen flex flex-col">
-        <header className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-4">
-          <Button variant="ghost" size="icon" asChild>
-            <Link href="/" aria-label="Back to studio"><ArrowLeft /></Link>
-          </Button>
-          <div className="min-w-0 flex-1">
-            <h1 className="flex items-center gap-1.5 font-display text-lg font-semibold leading-tight tracking-tight"><Bot className="size-5" /> Marketing Agents</h1>
-            <p className="truncate text-xs text-muted-foreground">Five specialists. They think out loud, predict before they make, and never post without you.</p>
-          </div>
-        </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-7xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">
-            <Body />
-          </div>
-        </main>
-      </div>
+      <Workspace />
     </RequireAuth>
   );
 }
 
-function Body() {
+function Workspace() {
   const brands = useBrands();
   const [pick, setPick] = useState<string | null>(null);
-  if (brands.isLoading) return <Skeleton className="h-40 w-full" />;
-  if (brands.isError) return <Card className="p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>;
   const list = brands.data ?? [];
   const brand = list.find((b) => b.id === pick) ?? list[0];
-  if (!brand) return <Card className="p-6 text-sm">Agents work for a brand. <Link className="underline" href="/brand">Create a brand</Link> first.</Card>;
+  const state = useMarketingState(brand?.id ?? null);
+
   return (
-    <>
-      {list.length > 1 && (
-        <Select className="w-auto min-w-56" value={brand.id} onChange={(e) => setPick(e.target.value)} aria-label="Brand">
-          {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </Select>
+    <div className="app-safe-screen flex flex-col overflow-hidden">
+      <header className="flex items-center gap-2 border-b px-2 py-2 sm:px-3">
+        <Button variant="ghost" size="icon" asChild>
+          <Link href="/" aria-label="Back to studio"><ArrowLeft /></Link>
+        </Button>
+        <Bot className="hidden size-5 sm:block" />
+        <h1 className="font-display text-base font-semibold tracking-tight sm:text-lg">Marketing Agents</h1>
+        {list.length > 1 && brand && (
+          <Select className="h-8 w-auto max-w-44 text-xs" value={brand.id} onChange={(e) => setPick(e.target.value)} aria-label="Brand">
+            {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Select>
+        )}
+        <div className="ml-auto">{state.data && <SpendPill spend={state.data.spend} />}</div>
+      </header>
+
+      {brands.isLoading || (brand && !state.data && !state.isError) ? (
+        <div className="p-4"><Skeleton className="h-96 w-full" /></div>
+      ) : brands.isError ? (
+        <Card className="m-4 p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>
+      ) : !brand ? (
+        <Card className="m-4 p-6 text-sm">Agents work for a brand. <Link className="underline" href="/brand">Create a brand</Link> first.</Card>
+      ) : state.isError || !state.data ? (
+        <Card className="m-4 p-4 text-sm">{errText(state.error, "Could not load the agents")}</Card>
+      ) : (
+        <Team key={brand.id} brandId={brand.id} state={state.data} />
       )}
-      <Team key={brand.id} brandId={brand.id} />
-    </>
+    </div>
   );
 }
 
-function Team({ brandId }: { brandId: string }) {
-  const state = useMarketingState(brandId);
+function Team({ brandId, state }: { brandId: string; state: NonNullable<ReturnType<typeof useMarketingState>["data"]> }) {
   const [agent, setAgent] = useState<MarketingAgentKey>("content");
-  if (state.isError) return <Card className="p-4 text-sm">{errText(state.error, "Could not load the agents")}</Card>;
-  if (!state.data) return <Skeleton className="h-96 w-full" />;
-  const s = state.data;
+  const [panel, setPanel] = useState(false);
+  const status = state.agents.find((a) => a.key === agent);
+
+  useEffect(() => {
+    if (!panel) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setPanel(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panel]);
+
   return (
-    <div className="space-y-4">
-      <SpendBar spend={s.spend} />
-      <AgentRoster selected={agent} onSelect={setAgent} statuses={s.agents} />
-      {!s.provider && (
-        <Card tone="warn" className="p-3 text-sm">No AI model is configured on the server. Add <code>ANTHROPIC_API_KEY</code> to the API service (Railway variables) to switch the agents on.</Card>
+    <div className="flex min-h-0 flex-1">
+      <aside className="hidden w-60 shrink-0 flex-col border-r bg-muted/20 md:flex">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <AgentRail selected={agent} onSelect={setAgent} statuses={state.agents} />
+        </div>
+        <p className="border-t px-3 py-2 text-[11px] leading-snug text-muted-foreground">
+          They think out loud, predict before they make, and never post without you.
+          {state.provider && <span className="mt-1 block">Model: {state.provider}</span>}
+        </p>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <div className="md:hidden">
+          <AgentChips selected={agent} onSelect={setAgent} statuses={state.agents} />
+        </div>
+        {!state.provider && (
+          <div className="border-b bg-amber-500/10 px-4 py-2 text-xs">No AI model is configured on the server. Add <code>ANTHROPIC_API_KEY</code> to the API service in Railway to switch the agents on.</div>
+        )}
+        <div className="min-h-0 flex-1">
+          {/* Keyed so each agent opens its own latest chat. */}
+          <AgentChat
+            key={agent}
+            brandId={brandId}
+            agent={agent}
+            threads={state.threads}
+            status={status}
+            toolbar={
+              <Button size="icon" variant="ghost" className="xl:hidden" onClick={() => setPanel(true)} aria-label="Performance and memory" title="Performance and memory">
+                <PanelRight />
+              </Button>
+            }
+          />
+        </div>
+      </main>
+
+      <aside className="hidden w-[380px] shrink-0 border-l xl:flex">
+        <MemoryPanel state={state} />
+      </aside>
+
+      {panel && (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/30 xl:hidden" onClick={() => setPanel(false)}>
+          <div role="dialog" aria-label="Performance and memory" className="flex h-full w-full max-w-[400px] flex-col bg-background shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b px-3 py-2">
+              <span className="text-sm font-semibold">Performance &amp; memory</span>
+              <Button size="icon" variant="ghost" onClick={() => setPanel(false)} aria-label="Close"><X /></Button>
+            </div>
+            <div className="flex min-h-0 flex-1"><MemoryPanel state={state} /></div>
+          </div>
+        </div>
       )}
-      <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-        {/* Keyed so each agent opens its own latest chat. */}
-        <AgentChat key={agent} brandId={brandId} agent={agent} threads={s.threads} />
-        <MemoryPanel state={s} />
-      </div>
-      {s.provider && <p className="text-center text-[11px] text-muted-foreground">Model: {s.provider}</p>}
     </div>
   );
 }
@@ -88,19 +140,18 @@ function Team({ brandId }: { brandId: string }) {
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 /** This month's AI-tools spend against the budget. Over budget = a flag, never a block. */
-function SpendBar({ spend }: { spend: MarketingSpendDto }) {
+function SpendPill({ spend }: { spend: MarketingSpendDto }) {
   return (
-    <div className={cn("space-y-1.5 rounded-2xl border p-3", spend.over && "border-red-500/60 bg-red-500/5")}>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        {spend.over ? <AlertTriangle className="size-4 text-red-600" /> : <Wallet className="size-4 text-muted-foreground" />}
-        <span className="font-semibold">AI tools this month: {inr(spend.totalInr)}</span>
-        <span className="text-muted-foreground">of {inr(spend.budgetInr)} ({spend.pct}%)</span>
-        <span className="ml-auto text-xs text-muted-foreground">Agents {inr(spend.agentsInr)} · Reels {inr(spend.reelsInr)}</span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div className={cn("h-full rounded-full transition-all", spend.over ? "bg-red-500" : spend.pct >= 80 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${Math.min(100, Math.max(1, spend.pct))}%` }} />
-      </div>
-      <p className={cn("text-[11px]", spend.over ? "font-medium text-red-700 dark:text-red-300" : "text-muted-foreground")}>{spend.notes.join(" ")}</p>
+    <div
+      className={cn("flex items-center gap-2 rounded-full border px-3 py-1 text-xs", spend.over && "border-red-500/60 bg-red-500/10")}
+      title={`Agents ${inr(spend.agentsInr)} · Reels ${inr(spend.reelsInr)}. ${spend.notes.join(" ")}`}
+    >
+      {spend.over ? <AlertTriangle className="size-3.5 text-red-600" /> : <Wallet className="size-3.5 text-muted-foreground" />}
+      <span className={cn("font-semibold", spend.over && "text-red-700 dark:text-red-300")}>{inr(spend.totalInr)}</span>
+      <span className="hidden text-muted-foreground sm:inline">/ {inr(spend.budgetInr)} AI tools</span>
+      <span className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block">
+        <span className={cn("block h-full rounded-full", spend.over ? "bg-red-500" : spend.pct >= 80 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${Math.min(100, Math.max(2, spend.pct))}%` }} />
+      </span>
     </div>
   );
 }

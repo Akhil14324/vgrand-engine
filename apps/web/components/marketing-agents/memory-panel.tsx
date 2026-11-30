@@ -28,7 +28,7 @@ export function MemoryPanel({ state }: { state: MarketingStateDto }) {
   const [tab, setTab] = useState<Tab>("performance");
   const pending = state.learnings.filter((l) => l.status === "observation" || l.status === "hypothesis").length;
   return (
-    <div className="flex min-h-[560px] flex-col overflow-hidden rounded-2xl border bg-card">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <div className="flex border-b text-sm">
         {(
           [

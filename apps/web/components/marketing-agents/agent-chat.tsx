@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Brain, ChevronDown, ExternalLink, Loader2, Plus, SendHorizontal, ShieldCheck } from "lucide-react";
-import { MARKETING_AGENTS, type MarketingAgentKey, type MarketingMessageDto, type MarketingStreamEvent, type MarketingThreadDto } from "@catgpt/types";
+import { Brain, ChevronDown, ExternalLink, Info, Loader2, Plus, SendHorizontal, ShieldCheck } from "lucide-react";
+import { MARKETING_AGENTS, type MarketingAgentKey, type MarketingAgentStatusDto, type MarketingMessageDto, type MarketingStreamEvent, type MarketingThreadDto } from "@catgpt/types";
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiRequestError, apiStream } from "@/lib/api";
 import { useMarketingThread } from "@/lib/marketing-agents-hooks";
 import { cn } from "@/lib/utils";
-import { AgentAvatar } from "./agent-roster";
+import { AgentAvatar, AgentProfile } from "./agent-roster";
 import { AGENT_LOOK } from "./agent-visuals";
 import { PredictionCard } from "./prediction-card";
 
@@ -23,7 +23,21 @@ interface Live {
 }
 
 /** Chat with one agent: thoughts stream into a collapsible box, then a short answer. */
-export function AgentChat({ brandId, agent, threads }: { brandId: string; agent: MarketingAgentKey; threads: MarketingThreadDto[] }) {
+export function AgentChat({
+  brandId,
+  agent,
+  threads,
+  status,
+  toolbar,
+}: {
+  brandId: string;
+  agent: MarketingAgentKey;
+  threads: MarketingThreadDto[];
+  status?: MarketingAgentStatusDto;
+  /** Extra header buttons (e.g. the insights toggle on small screens). */
+  toolbar?: React.ReactNode;
+}) {
+  const [about, setAbout] = useState(false);
   const qc = useQueryClient();
   const mine = threads.filter((t) => t.agent === agent);
   const [threadId, setThreadId] = useState<string | null>(mine[0]?.id ?? null);
@@ -87,25 +101,41 @@ export function AgentChat({ brandId, agent, threads }: { brandId: string; agent:
   const replace = (m: MarketingMessageDto) => setMessages((list) => list.map((x) => (x.id === m.id ? m : x)));
 
   return (
-    <div className="flex min-h-[560px] flex-col overflow-hidden rounded-2xl border bg-card">
-      <div className="flex items-center gap-2 border-b px-3 py-2">
-        <AgentAvatar agent={agent} size="sm" working={busy} />
-        <div className="min-w-0 flex-1 text-sm font-semibold">Chat with {profile.name}</div>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-2.5 border-b px-3 py-2 sm:px-4">
+        <AgentAvatar agent={agent} working={busy} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="font-display font-semibold leading-tight">{profile.name}</span>
+            <span className={cn("text-xs font-medium", AGENT_LOOK[agent].text)}>{profile.role}</span>
+            {status && <span className={cn("size-1.5 rounded-full", status.ready ? "bg-emerald-500" : "bg-amber-500")} title={status.label} />}
+          </div>
+          <div className="hidden truncate text-xs text-muted-foreground sm:block">{busy ? "Working..." : profile.tagline}</div>
+        </div>
+        <Button size="sm" variant="ghost" onClick={() => setAbout(!about)} aria-expanded={about} className="hidden sm:inline-flex">
+          <Info /> About
+        </Button>
         {mine.length > 0 && (
-          <Select className="h-8 w-auto max-w-48 text-xs" value={threadId ?? ""} onChange={(e) => setThreadId(e.target.value || null)} aria-label="Past chats" disabled={busy}>
+          <Select className="hidden h-8 w-auto max-w-40 text-xs sm:block" value={threadId ?? ""} onChange={(e) => setThreadId(e.target.value || null)} aria-label="Past chats" disabled={busy}>
             <option value="">New chat</option>
             {mine.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
           </Select>
         )}
-        <Button size="sm" variant="ghost" onClick={startNew} disabled={busy}><Plus /> New</Button>
+        <Button size="icon" variant="ghost" onClick={startNew} disabled={busy} aria-label="New chat" title="New chat"><Plus /></Button>
+        {toolbar}
       </div>
+      {about && <AgentProfile agent={agent} status={status} onClose={() => setAbout(false)} />}
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-4" aria-live="polite">
+      <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">
+       <div className="mx-auto w-full max-w-3xl space-y-5 px-3 py-4 sm:px-6">
         {!messages.length && !live && (
-          <div className="mx-auto max-w-md space-y-3 py-6 text-center">
+          <div className="mx-auto max-w-lg space-y-4 py-8 text-center sm:py-14">
             <div className="flex justify-center"><AgentAvatar agent={agent} size="lg" /></div>
-            <p className="text-sm text-muted-foreground">{profile.tagline}</p>
-            <div className="flex flex-col gap-2">
+            <div>
+              <h2 className="font-display text-xl font-semibold">Ask {profile.name}</h2>
+              <p className="text-sm text-muted-foreground">{profile.personality}</p>
+            </div>
+            <div className="grid gap-2">
               {profile.starters.map((s) => (
                 <button key={s} type="button" onClick={() => void send(s)} className={cn("rounded-xl border px-3 py-2 text-left text-sm transition-colors hover:bg-accent", AGENT_LOOK[agent].soft)}>
                   {s}
@@ -146,10 +176,11 @@ export function AgentChat({ brandId, agent, threads }: { brandId: string; agent:
         )}
         {error && <p className="rounded-xl bg-red-500/10 p-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
         <div ref={bottom} />
+       </div>
       </div>
 
       <form
-        className="flex items-end gap-2 border-t p-2"
+        className="mx-auto flex w-full max-w-3xl items-end gap-2 px-3 pb-3 pt-1 sm:px-6"
         onSubmit={(e) => {
           e.preventDefault();
           void send(draft);
@@ -157,7 +188,7 @@ export function AgentChat({ brandId, agent, threads }: { brandId: string; agent:
       >
         <Textarea
           rows={2}
-          className="min-h-0 flex-1 resize-none"
+          className="min-h-0 flex-1 resize-none rounded-2xl shadow-sm"
           placeholder={`Ask ${profile.name}...`}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
