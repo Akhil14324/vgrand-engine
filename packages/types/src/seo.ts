@@ -135,10 +135,12 @@ export function auditSite(input: AuditInput): SeoAudit {
   const hasWhatsapp = links.some((h) => /wa\.me|api\.whatsapp\.com/i.test(h));
   const mapsEmbed = /google\.[a-z.]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\./i.test(html);
   const socials = links.filter((h) => /instagram\.com|facebook\.com|youtube\.com|linkedin\.com/i.test(h));
-  const local = ld.blocks.find((b) => {
-    const t = String(Array.isArray(b["@type"]) ? b["@type"][0] : b["@type"]).toLowerCase();
-    return ["realestateagent", "localbusiness", "homeandconstructionbusiness", "generalcontractor", "organization", "corporation"].includes(t);
-  });
+  // Prefer the most local block: a business type with an address beats a bare Organization.
+  const LOCAL_TYPES = ["realestateagent", "localbusiness", "homeandconstructionbusiness", "generalcontractor", "organization", "corporation"];
+  const typeOf = (b: Record<string, unknown>) => String(Array.isArray(b["@type"]) ? b["@type"][0] : b["@type"]).toLowerCase();
+  const local = ld.blocks
+    .filter((b) => LOCAL_TYPES.includes(typeOf(b)))
+    .sort((a, b) => Number(!!b.address) - Number(!!a.address) || LOCAL_TYPES.indexOf(typeOf(a)) - LOCAL_TYPES.indexOf(typeOf(b)))[0];
   const address = local?.address as Record<string, unknown> | undefined;
   const serviceWords = /\b(3\s?bhk|2\s?bhk|flats?|apartments?|villas?|plots?|gated community|homes?)\b/i;
 

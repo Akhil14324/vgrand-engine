@@ -53,3 +53,12 @@ describe("audit URL guard", () => {
     await expect(assertPublicUrl("https://8.8.8.8/")).resolves.toBeInstanceOf(URL);
   });
 });
+
+describe("schema block choice", () => {
+  it("uses the RealEstateAgent with an address even when a bare Organization comes first", () => {
+    const html = `<html><head><title>x</title><script type="application/ld+json">{"@type":"Organization","name":"V"}</script><script type="application/ld+json">{"@type":"RealEstateAgent","name":"V","telephone":"+91","address":{"@type":"PostalAddress","addressLocality":"Ongole"},"geo":{"@type":"GeoCoordinates","latitude":1,"longitude":2}}</script></head><body></body></html>`;
+    const a = auditSite({ url: "https://x.com/", html, city: "Ongole", brandName: "V", robotsTxt: null, sitemapOk: false, llmsTxtOk: false });
+    const ids = a.findings.map((f) => f.id);
+    for (const id of ["schema-local", "schema-address", "schema-phone", "schema-geo"]) expect(ids).not.toContain(id);
+  });
+});
