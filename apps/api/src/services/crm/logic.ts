@@ -70,3 +70,31 @@ export function mergeLeads(keep: Mergeable, other: Mergeable): { problem: string
     },
   };
 }
+
+const IST_MS = 5.5 * 3_600_000;
+
+/** Next 09:00 India time strictly after `now` (UTC Date). */
+export function nextMorningIst(now: Date): Date {
+  const ist = new Date(now.getTime() + IST_MS);
+  let t = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 9, 0) - IST_MS;
+  if (t <= now.getTime()) t += 86_400_000;
+  return new Date(t);
+}
+
+/** Today's date in India as YYYY-MM-DD. */
+export const istDay = (now: Date) => new Date(now.getTime() + IST_MS).toISOString().slice(0, 10);
+
+export interface DigestLead {
+  name: string | null;
+  phone: string | null;
+  igUsername: string | null;
+  followUpOn: string;
+}
+
+/** The daily WhatsApp text: overdue first, capped so it stays readable. */
+export function followUpDigestText(brand: string, today: string, leads: DigestLead[], max = 15): string {
+  const label = (l: DigestLead) => l.name || (l.igUsername ? `@${l.igUsername}` : l.phone ? `+${l.phone}` : "Lead");
+  const lines = leads.slice(0, max).map((l) => `• ${label(l)}${l.phone ? ` (+${l.phone})` : ""} - ${l.followUpOn < today ? `overdue since ${l.followUpOn}` : "today"}`);
+  const more = leads.length > max ? `\n…and ${leads.length - max} more in the CRM` : "";
+  return `🔔 ${brand}: ${leads.length} lead follow-up${leads.length === 1 ? "" : "s"} due\n${lines.join("\n")}${more}`;
+}

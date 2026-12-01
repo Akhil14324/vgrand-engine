@@ -71,3 +71,22 @@ describe("merge", () => {
     expect(mergeLeads(lead({ igUserId: "a" }), lead({ igUserId: "b" }))).toHaveProperty("problem");
   });
 });
+
+import { followUpDigestText, istDay, nextMorningIst } from "./logic.js";
+
+describe("follow-up digest", () => {
+  it("picks the next 09:00 India time", () => {
+    expect(nextMorningIst(new Date("2026-12-01T02:00:00Z")).toISOString()).toBe("2026-12-01T03:30:00.000Z");
+    expect(nextMorningIst(new Date("2026-12-01T04:00:00Z")).toISOString()).toBe("2026-12-02T03:30:00.000Z");
+  });
+  it("uses the India date", () => {
+    expect(istDay(new Date("2026-12-01T20:00:00Z"))).toBe("2026-12-02");
+  });
+  it("lists leads and caps the text", () => {
+    const l = { name: "Ravi", phone: "919876543210", igUsername: null, followUpOn: "2026-11-29" };
+    const t = followUpDigestText("Vgrand", "2026-12-01", [l, { ...l, name: null, phone: null, igUsername: "x", followUpOn: "2026-12-01" }], 1);
+    expect(t).toContain("2 lead follow-ups due");
+    expect(t).toContain("Ravi (+919876543210) - overdue since 2026-11-29");
+    expect(t).toContain("1 more");
+  });
+});
