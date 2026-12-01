@@ -1,5 +1,6 @@
 "use client";
 
+import { CrmReminderBell } from "@/components/crm/reminders";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -316,6 +317,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <p className="truncate text-sm">{user?.name ?? user?.email}</p>
           <ImageUsage />
         </div>
+        <CrmReminderBell />
         <InstallButton />
         <ThemeToggle />
         <SettingsMenu onNavigate={onNavigate} />

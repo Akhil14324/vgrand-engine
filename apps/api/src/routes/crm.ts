@@ -21,6 +21,7 @@ import {
   importLeads,
   listInstagramRoutes,
   listLeads,
+  listReminders,
   mergeInto,
   setInstagramRoute,
   updateLead,
@@ -46,6 +47,9 @@ export async function crmRoutes(app: FastifyInstance) {
     const { brandId, ...query } = parseBody(listQuery, req.query);
     return listLeads(req.userId, brandId, query);
   });
+
+  /** Follow-ups due today or overdue, across all the user's brands. */
+  app.get("/crm/reminders", async (req) => listReminders(req.userId, parseBody(z.object({ today: z.string().date() }), req.query).today));
 
   app.post("/crm/leads", async (req, reply) => reply.code(201).send(await createLead(req.userId, parseBody(crmLeadCreateSchema, req.body))));
 

@@ -124,6 +124,23 @@ export interface CrmMemberDto {
   name: string;
 }
 
+/** A lead whose follow-up date is today or already past (mine or unassigned, open stages only). */
+export interface CrmReminderDto {
+  leadId: string;
+  brandId: string;
+  brandName: string;
+  name: string | null;
+  phone: string | null;
+  instagram: string | null;
+  followUpOn: string;
+  /** 0 = due today. */
+  daysOverdue: number;
+}
+
+export interface CrmRemindersDto {
+  items: CrmReminderDto[];
+}
+
 export interface CrmLeadListDto {
   items: CrmLeadDto[];
   /** Leads matching the filters (items holds one page of them). */

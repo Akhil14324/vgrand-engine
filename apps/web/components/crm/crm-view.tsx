@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Download, Instagram, Plus, Upload } from "lucide-react";
 import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
@@ -49,7 +50,8 @@ export function CrmView() {
 
 function Body() {
   const brands = useBrands();
-  const [pick, setPick] = useState<string | null>(null);
+  const params = useSearchParams();
+  const [pick, setPick] = useState<string | null>(params.get("brand"));
   if (brands.isLoading) return <Skeleton className="h-40 w-full" />;
   if (brands.isError) return <Card className="p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>;
   const list = brands.data ?? [];
@@ -61,14 +63,14 @@ function Body() {
         {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
       </Select>
       {/* Keyed so filters and the open lead reset when the brand changes. */}
-      <Leads key={brand.id} brandId={brand.id} brandName={brand.name} />
+      <Leads key={brand.id} brandId={brand.id} brandName={brand.name} initialLead={brand.id === params.get("brand") ? params.get("lead") : null} />
     </>
   );
 }
 
-function Leads({ brandId, brandName }: { brandId: string; brandName: string }) {
+function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName: string; initialLead: string | null }) {
   const [f, setF] = useState(NO_FILTERS);
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(initialLead);
   const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const exporter = useExportLeads();

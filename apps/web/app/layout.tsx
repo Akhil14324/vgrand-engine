@@ -1,3 +1,4 @@
+import { CrmReminderWatcher } from "@/components/crm/reminders";
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -73,6 +74,7 @@ export default function RootLayout({
         <Providers>
           {children}
           <PwaRegister />
+          <CrmReminderWatcher />
           <AutoSketch />
         </Providers>
       </body>

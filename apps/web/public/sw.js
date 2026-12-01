@@ -75,3 +75,17 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// Follow-up reminders: open the lead when the notification is tapped.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/crm";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ("focus" in c) return c.navigate(url).then((w) => (w || c).focus());
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
+});

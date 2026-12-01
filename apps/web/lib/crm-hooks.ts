@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput,
+  CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
 } from "@catgpt/types";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 
@@ -100,3 +100,13 @@ export const useSetCrmInstagram = () => {
   const refresh = useRefresh();
   return useMutation({ mutationFn: (b: CrmInstagramRouteInput) => apiFetch<{ added: number }>("/crm/instagram", { method: "PUT", json: b }), onSuccess: refresh });
 };
+
+/** Follow-ups due today or overdue (all brands). Polled so the bell stays current. */
+export const useCrmReminders = (enabled = true) =>
+  useQuery({
+    queryKey: [KEY, "reminders", localDay()],
+    enabled,
+    queryFn: () => apiFetch<CrmRemindersDto>(`/crm/reminders?today=${localDay()}`),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  });

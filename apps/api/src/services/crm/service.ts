@@ -12,6 +12,7 @@ import {
   type CrmLeadListDto,
   type CrmLeadUpdateInput,
   type CrmMemberDto,
+  type CrmRemindersDto,
   type CrmNoteInput,
   type CrmSource,
   type CrmStage,
@@ -125,6 +126,43 @@ function dueFilter(due: CrmDue, today: Date): Prisma.CrmLeadWhereInput {
   const open = { stage: { notIn: CLOSED_STAGES } };
   if (due === "none") return { AND: [open, { followUpOn: null }] };
   return { AND: [open, { followUpOn: due === "overdue" ? { lt: today } : due === "today" ? { equals: today } : { gt: today } }] };
+}
+
+/**
+ * Follow-ups due today or overdue across every brand the user can use. Covers leads
+ * the user owns and unassigned ones; closed leads (won/lost) never remind. Derived from
+ * `followUpOn`, so leads whose date was set before reminders existed are included.
+ */
+export async function listReminders(userId: string, todayStr: string): Promise<CrmRemindersDto> {
+  const today = fromDay(todayStr)!;
+  const brands = await prisma.brand.findMany({
+    where: { OR: [{ userId }, { workspace: workspaceAccess(userId) }] },
+    select: { id: true, name: true },
+  });
+  if (!brands.length) return { items: [] };
+  const names = new Map(brands.map((b) => [b.id, b.name]));
+  const leads = await prisma.crmLead.findMany({
+    where: {
+      brandId: { in: brands.map((b) => b.id) },
+      stage: { notIn: CLOSED_STAGES },
+      followUpOn: { lte: today },
+      OR: [{ ownerId: userId }, { ownerId: null }],
+    },
+    orderBy: [{ followUpOn: "asc" }, { id: "asc" }],
+    take: 100,
+  });
+  return {
+    items: leads.map((l) => ({
+      leadId: l.id,
+      brandId: l.brandId,
+      brandName: names.get(l.brandId) ?? "",
+      name: l.name,
+      phone: l.phone,
+      instagram: l.igUsername,
+      followUpOn: toDay(l.followUpOn)!,
+      daysOverdue: Math.round((today.getTime() - l.followUpOn!.getTime()) / 86_400_000),
+    })),
+  };
 }
 
 export async function listLeads(userId: string, brandId: string, query: ListQuery): Promise<CrmLeadListDto> {
