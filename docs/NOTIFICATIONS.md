@@ -186,6 +186,10 @@ Results:
 | Email opt-in, delay, skip if read, sent once | API (stubbed Resend) |
 | Existing features | typecheck, existing tests |
 
+After merging with the newer `main` (CRM, WhatsApp, marketing agents, SEO): typecheck passes, lint has no errors, API tests 650 passed and 42 opt-in skipped, the 26 notification tests pass, the migration applies to the current `main` schema with no drift, and the web production build succeeds. The browser run above was not repeated after the merge. `video-motion-ffmpeg.test.ts` needs port 3000 to be free.
+
+The CRM follow-up reminders (sidebar bell) stay as they were and are separate from this system.
+
 **Not verified**
 
 - Real devices: Android, iPhone/iPad, macOS Safari, Firefox, Chrome.
