@@ -1,3 +1,4 @@
+import { notifyApprovalResponse } from "../services/notifications/triggers.js";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { prisma, type ApprovalLink, type Generation } from "@catgpt/db";
@@ -147,6 +148,7 @@ export async function approvalRoutes(app: FastifyInstance) {
         respondedAt: new Date(),
       },
     });
+    void notifyApprovalResponse(link.id);
     return toApprovalDto(link);
   });
 }

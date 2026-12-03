@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, BarChart3, Clapperboard, Film, Hand, ListVideo, Wallet } from "lucide-react";
 import { RequireAuth } from "@/components/require-auth";
@@ -48,6 +49,7 @@ export function ShortsShell({ current, children }: { current: ShortsTab; childre
               </Link>
             ))}
           </nav>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">

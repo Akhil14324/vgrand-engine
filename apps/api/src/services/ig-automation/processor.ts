@@ -1,3 +1,4 @@
+import { notifyIgEventFailed, notifySocialReauth } from "../notifications/triggers.js";
 import { Prisma, prisma, type SocialAccount } from "@catgpt/db";
 import { decryptToken } from "../../lib/social-crypto.js";
 import { captureInstagramLead } from "../crm/capture.js";
@@ -97,10 +98,12 @@ async function storeEvent(accountId: string, ev: InboundEvent): Promise<EventRow
 
 async function finish(id: string, data: Prisma.IgAutomationEventUpdateInput): Promise<void> {
   await prisma.igAutomationEvent.update({ where: { id }, data: { ...data, processedAt: new Date() } });
+  if (data.status === "failed") void notifyIgEventFailed(id);
 }
 
 async function markReauth(account: SocialAccount, why: string): Promise<void> {
   await prisma.socialAccount.update({ where: { id: account.id }, data: { status: "reauth_required" } }).catch(() => {});
+  void notifySocialReauth(account.id);
   log("warn", "account.reauth_required", { accountId: account.id, why });
 }
 
@@ -289,6 +292,7 @@ async function onDead(job: ShortsJobRow, message: string): Promise<void> {
   if (!eventId) return;
   await prisma.igAutomationEvent
     .updateMany({ where: { id: eventId, status: "pending" }, data: { status: "failed", error: `Gave up after retries: ${message}`.slice(0, 2000), processedAt: new Date() } })
+    .then(() => notifyIgEventFailed(eventId))
     .catch(() => {});
 }
 

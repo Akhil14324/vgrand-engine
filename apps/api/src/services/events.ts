@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import IORedis from "ioredis";
-import type { GenerationEvent } from "@catgpt/types";
+import type { GenerationEvent, NotificationStreamEvent } from "@catgpt/types";
 import { env } from "../env.js";
 
 /**
@@ -11,8 +11,8 @@ const channel = (generationId: string) => `catgpt:gen:${generationId}`;
 
 let pub: IORedis | null = null;
 let sub: IORedis | null = null;
-/** generationId channel -> live SSE handlers, on one shared subscriber conn. */
-const subscribers = new Map<string, Set<(evt: GenerationEvent) => void>>();
+/** channel -> live handlers, on one shared subscriber conn. */
+const subscribers = new Map<string, Set<(evt: unknown) => void>>();
 
 /** In-process bus used when there's no Redis — inline mode is same-process. */
 const localBus = new EventEmitter();
@@ -40,9 +40,9 @@ function getSubscriber(): IORedis {
     sub.on("message", (ch, message) => {
       const handlers = subscribers.get(ch);
       if (!handlers) return;
-      let evt: GenerationEvent;
+      let evt: unknown;
       try {
-        evt = JSON.parse(message) as GenerationEvent;
+        evt = JSON.parse(message);
       } catch {
         return; // ignore malformed events
       }
@@ -58,25 +58,22 @@ function getSubscriber(): IORedis {
  * Without REDIS_URL everything is in-process anyway, so a local EventEmitter
  * carries the same events.
  */
-export function publishGenerationEvent(evt: GenerationEvent): void {
+function publish(ch: string, evt: unknown): void {
   if (!env.redisConfigured) {
-    localBus.emit(channel(evt.generationId), evt);
+    localBus.emit(ch, evt);
     return;
   }
   getPublisher()
-    .publish(channel(evt.generationId), JSON.stringify(evt))
+    .publish(ch, JSON.stringify(evt))
     .catch(() => {});
 }
 
-export function subscribeGenerationEvents(
-  generationId: string,
-  handler: (evt: GenerationEvent) => void,
-): () => void {
-  const ch = channel(generationId);
+function subscribe<T>(ch: string, handler: (evt: T) => void): () => void {
+  const listener = handler as (evt: unknown) => void;
   if (!env.redisConfigured) {
-    localBus.on(ch, handler);
+    localBus.on(ch, listener);
     return () => {
-      localBus.off(ch, handler);
+      localBus.off(ch, listener);
     };
   }
   const conn = getSubscriber();
@@ -86,12 +83,44 @@ export function subscribeGenerationEvents(
     subscribers.set(ch, handlers);
     conn.subscribe(ch).catch(() => {});
   }
-  handlers.add(handler);
+  handlers.add(listener);
   return () => {
-    handlers.delete(handler);
+    handlers.delete(listener);
     if (handlers.size === 0) {
       subscribers.delete(ch);
       conn.unsubscribe(ch).catch(() => {});
     }
   };
+}
+
+export function publishGenerationEvent(evt: GenerationEvent): void {
+  publish(channel(evt.generationId), evt);
+  // Every path that settles a turn passes through here, so this is the one
+  // place that raises "your result is ready / failed" notifications.
+  if (evt.status === "completed" || evt.status === "failed") {
+    void import("./notifications/triggers.js")
+      .then((t) => t.notifyGenerationSettled(evt.generationId))
+      .catch((err) => console.error("[notifications] generation hook failed:", err));
+  }
+}
+
+export function subscribeGenerationEvents(
+  generationId: string,
+  handler: (evt: GenerationEvent) => void,
+): () => void {
+  return subscribe(channel(generationId), handler);
+}
+
+/** Per-user channel: a stream only ever subscribes to its own authenticated user id. */
+const userChannel = (userId: string) => `catgpt:notify:${userId}`;
+
+export function publishUserEvent(userId: string, evt: NotificationStreamEvent): void {
+  publish(userChannel(userId), evt);
+}
+
+export function subscribeUserEvents(
+  userId: string,
+  handler: (evt: NotificationStreamEvent) => void,
+): () => void {
+  return subscribe(userChannel(userId), handler);
 }

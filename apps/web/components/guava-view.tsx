@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import Link from "next/link";
 import { ArrowLeft, Compass } from "lucide-react";
 import type { BrandDto } from "@catgpt/types";
@@ -54,6 +55,7 @@ function GuavaContent() {
           </Select>
         )}
         {brand && <HeaderReview key={brand.id} brand={brand} />}
+        <NotificationBell />
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto">

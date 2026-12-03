@@ -1,3 +1,4 @@
+import { notifySocialPostSettled } from "../notifications/triggers.js";
 import { Prisma, prisma, type SocialAccount, type SocialPost } from "@catgpt/db";
 import {
   isVideoUrl,
@@ -213,6 +214,7 @@ export async function claimAndEnqueueScheduled(id: string): Promise<boolean> {
       where: { id },
       data: { status: "failed", failureCode: "PROVIDER_ERROR", error: "Could not queue the post - retry" },
     });
+    void notifySocialPostSettled(id);
   });
   return true;
 }
@@ -235,6 +237,7 @@ export async function processDueSocialPosts(): Promise<void> {
           error: "Missed its scheduled time - press Retry to post it now, or reschedule",
         },
       });
+      void notifySocialPostSettled(post.id);
       continue;
     }
     try {
@@ -245,6 +248,7 @@ export async function processDueSocialPosts(): Promise<void> {
         where: { id: post.id, status: "scheduled" },
         data: { status: "failed", failureCode: "AUTH_REVOKED", error: "Account is no longer available" },
       });
+      void notifySocialPostSettled(post.id);
       continue;
     }
     await claimAndEnqueueScheduled(post.id);

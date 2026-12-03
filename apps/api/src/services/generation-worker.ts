@@ -1,3 +1,5 @@
+import { notifyDocumentSettled } from "./notifications/triggers.js";
+import { startNotificationScheduler } from "./notifications/delivery.js";
 import { Worker, type Job } from "bullmq";
 import { prisma } from "@catgpt/db";
 import {
@@ -144,6 +146,7 @@ export function startGenerationWorker(): Worker | null {
   startSocialScheduler();
   startRetentionScheduler();
   startShortsFactory();
+  startNotificationScheduler();
   if (!env.redisConfigured) {
     // No queue — enqueueGeneration() calls runGeneration() directly. Rows
     // left pending/processing by a previous boot would never resume, so
@@ -289,15 +292,18 @@ async function sweepStaleWork() {
     .then((m) => m.sweepCarousels())
     .catch((err) => console.error("[worker] carousel sweep failed:", err));
 
-  await prisma.document
-    .updateMany({
-      where: { status: "processing", createdAt: { lt: cutoff } },
-      data: {
-        status: "failed",
-        error: "Ingestion was interrupted — retry the upload",
-      },
-    })
-    .catch(() => {});
+  const stuckDocuments = await prisma.document
+    .findMany({ where: { status: "processing", createdAt: { lt: cutoff } }, select: { id: true } })
+    .catch(() => []);
+  for (const { id } of stuckDocuments) {
+    await prisma.document
+      .updateMany({
+        where: { id, status: "processing" },
+        data: { status: "failed", error: "Ingestion was interrupted — retry the upload" },
+      })
+      .then(() => notifyDocumentSettled(id))
+      .catch(() => {});
+  }
   await prisma.teamMessage
     .updateMany({
       where: { status: "pending", createdAt: { lt: cutoff } },

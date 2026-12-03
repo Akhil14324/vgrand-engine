@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationRuntime } from "@/components/notifications/notification-runtime";
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -29,6 +30,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <AuthProvider>
         <TooltipProvider delayDuration={300}>
           {children}
+          <NotificationRuntime />
           <Toaster />
         </TooltipProvider>
       </AuthProvider>

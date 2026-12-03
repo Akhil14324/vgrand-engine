@@ -1,3 +1,4 @@
+import { notifySocialPostSettled, notifySocialReauth } from "../notifications/triggers.js";
 import { Prisma, prisma } from "@catgpt/db";
 import { isVideoUrl, type SocialFailureCode } from "@catgpt/types";
 import { SOCIAL_BACKOFF_MS, SOCIAL_MAX_ATTEMPTS, enqueueSocialPost } from "../queue.js";
@@ -122,6 +123,7 @@ export async function runSocialPost(
       },
     });
     console.log("[social] posted", { ...platformLabel, platform, remoteId: result.remoteId, remoteUrl: result.remoteUrl });
+    void notifySocialPostSettled(socialPostId);
     return "done";
   } catch (err) {
     const code: SocialFailureCode = err instanceof SocialPublishError ? err.code : "UNKNOWN";
@@ -131,6 +133,7 @@ export async function runSocialPost(
     if (code === "AUTH_EXPIRED" || code === "AUTH_REVOKED") {
       await prisma.socialAccount
         .update({ where: { id: post.accountId }, data: { status: "reauth_required" } })
+        .then(() => notifySocialReauth(post.accountId))
         .catch(() => {});
     }
 
@@ -140,6 +143,7 @@ export async function runSocialPost(
       data: { status: willRetry ? "pending" : "failed", failureCode: code, error: message },
     });
     console.warn("[social] failed", { ...platformLabel, platform, failureCode: code, willRetry });
+    if (!willRetry) void notifySocialPostSettled(socialPostId);
     return willRetry ? "retry" : "done";
   }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Copy, Pencil, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
@@ -49,6 +50,7 @@ export function AutomationsView() {
             <h1 className="font-display text-lg font-semibold leading-tight tracking-tight">Instagram Automations</h1>
             <p className="truncate text-xs text-muted-foreground">When people comment or DM your keywords, reply publicly and send them a DM</p>
           </div>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-5xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">

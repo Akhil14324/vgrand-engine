@@ -270,3 +270,7 @@ message is logged in the Activity table with what was sent, skipped or failed.
 The database tables come with the migration `20261121120000_instagram_automation` (applied by
 Railway's `prisma migrate deploy` on deploy). Tests: `SHORTS_IT=1 DATABASE_URL=... pnpm --filter
 @catgpt/api exec vitest run ig-automation`.
+
+## Notifications
+
+In-app, push and email notifications: setup, API and deployment are in [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md).

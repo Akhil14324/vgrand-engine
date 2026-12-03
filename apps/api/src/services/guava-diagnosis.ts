@@ -1,3 +1,4 @@
+import { notifyGuavaDiagnosis } from "./notifications/triggers.js";
 import { prisma, type Brand, type GuavaDiagnosis, type Prisma } from "@catgpt/db";
 import {
   computeGuavaCompleteness,
@@ -344,6 +345,7 @@ async function runDiagnosis(id: string, brandId: string, previous: GuavaDiagnosi
         completedAt: new Date(),
       },
     });
+    void notifyGuavaDiagnosis(id);
   } catch (err) {
     console.error("[guava] diagnosis failed", id, err instanceof Error ? err.message : err);
     await prisma.guavaDiagnosis
@@ -354,6 +356,7 @@ async function runDiagnosis(id: string, brandId: string, previous: GuavaDiagnosi
           error: "Guava couldn't finish this diagnosis. Please try again in a moment.",
         },
       })
+      .then(() => notifyGuavaDiagnosis(id))
       .catch(() => {});
   }
 }

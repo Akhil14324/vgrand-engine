@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Bot, PanelRight, Wallet, X } from "lucide-react";
@@ -53,6 +54,7 @@ function Workspace() {
           </Select>
         )}
         <div className="ml-auto">{state.data && <SpendPill spend={state.data.spend} />}</div>
+        <NotificationBell />
       </header>
 
       {brands.isLoading || (brand && !state.data && !state.isError) ? (

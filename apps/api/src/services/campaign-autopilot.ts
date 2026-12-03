@@ -1,3 +1,4 @@
+import { notifyCampaignPostFailed } from "./notifications/triggers.js";
 import { prisma } from "@catgpt/db";
 import type { BrandProfile, CampaignPlanDto, CampaignPostDto } from "@catgpt/types";
 import { env } from "../env.js";
@@ -221,6 +222,7 @@ async function processDueCampaignPosts(): Promise<void> {
             error: `Daily image limit reached (${usage.limit}/day)`,
           },
         });
+        void notifyCampaignPostFailed(post.id);
         continue;
       }
       if (!post.plan.brandId) throw new Error("plan has no brand");
@@ -315,6 +317,7 @@ async function processDueCampaignPosts(): Promise<void> {
           error: err instanceof Error ? err.message : "scheduled draft failed",
         },
       });
+      void notifyCampaignPostFailed(post.id);
     }
   }
 }

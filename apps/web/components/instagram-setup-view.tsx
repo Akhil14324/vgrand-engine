@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Compass, Instagram, Loader2, Plus, X } from "lucide-react";
@@ -36,6 +37,7 @@ export function InstagramSetupView() {
             <h1 className="font-display text-2xl font-medium tracking-[-0.02em]">Instagram</h1>
             <p className="truncate text-xs text-muted-foreground">Your account and up to 3 rival accounts</p>
           </div>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-2xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">

@@ -1,3 +1,4 @@
+import { notifySocialConnected } from "../notifications/triggers.js";
 import { Prisma, prisma, type SocialAccount } from "@catgpt/db";
 import type {
   SocialAccountDto,
@@ -150,13 +151,15 @@ export async function upsertConnectedAccount(
   const updated = await update();
   if (updated) return updated;
   try {
-    return await prisma.socialAccount.create({
+    const created = await prisma.socialAccount.create({
       data: {
         ...key,
         ...data,
         refreshTokenEnc: input.refreshToken ? encryptToken(input.refreshToken) : null,
       },
     });
+    void notifySocialConnected(created.id);
+    return created;
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
       const raced = await update();

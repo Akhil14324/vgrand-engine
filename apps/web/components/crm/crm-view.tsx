@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -37,6 +38,7 @@ export function CrmView() {
             <h1 className="font-display text-lg font-semibold leading-tight tracking-tight">CRM</h1>
             <p className="truncate text-xs text-muted-foreground">Every lead, who owns it, and when to follow up</p>
           </div>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">

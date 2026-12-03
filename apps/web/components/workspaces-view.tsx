@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceTarget } from "@/lib/notification-links";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { WorkspacePrivacy } from "@/components/workspace-privacy";
 import { RequireAuth } from "@/components/require-auth";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -57,6 +59,14 @@ function WorkspaceContent() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
 
+  // A notification can ask for a particular workspace.
+  const target = useWorkspaceTarget((s) => s.workspaceId);
+  useEffect(() => {
+    if (!target) return;
+    setActiveId(target);
+    useWorkspaceTarget.setState({ workspaceId: null });
+  }, [target]);
+
   const active = workspaces?.find((w) => w.id === activeId) ?? workspaces?.[0];
 
   const create = (e: FormEvent) => {
@@ -88,6 +98,7 @@ function WorkspaceContent() {
         <h1 className="font-display text-2xl font-medium tracking-[-0.02em]">
           Workspaces
         </h1>
+        <NotificationBell className="ml-auto" />
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[260px_1fr]">
@@ -210,6 +221,12 @@ function WorkspaceDetail({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   const [tab, setTab] = useState<"files" | "team" | "privacy">("files");
+  const targetTab = useWorkspaceTarget((s) => s.tab);
+  useEffect(() => {
+    if (!targetTab) return;
+    setTab(targetTab);
+    useWorkspaceTarget.setState({ tab: null });
+  }, [targetTab]);
 
   if (!workspace) {
     return <div className="shimmer h-40 w-full rounded-xl" />;
