@@ -9,8 +9,7 @@
     "start": "tsx src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "shorts": "tsx src/shorts-cli.ts",
-    "notifications:keys": "tsx src/notification-keys.ts"
+    "shorts": "tsx src/shorts-cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.11.0",

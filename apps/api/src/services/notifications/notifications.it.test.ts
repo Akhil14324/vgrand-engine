@@ -5,11 +5,11 @@
  *   NOTIFY_IT=1 NOTIFY_IT_DATABASE_URL=postgresql://...@127.0.0.1:5544/postgres \
  *     pnpm --filter @catgpt/api exec vitest run src/services/notifications/notifications.it.test.ts
  *
- * Push services are stood in for by a fetch stub that checks the VAPID
- * signature and decrypts each payload exactly as a browser would.
+ * Google is stood in for by a fetch stub: it checks the service account's
+ * signature, hands out an access token and records each FCM message per device.
  */
-import { createDecipheriv, createECDH, hkdfSync, randomBytes, randomUUID, type ECDH } from "node:crypto";
-import { importJWK, jwtVerify, SignJWT } from "jose";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { importSPKI, jwtVerify, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { NotificationPageDto, NotificationStreamEvent } from "@catgpt/types";
@@ -22,46 +22,20 @@ const JWT_SECRET = "notification-it-secret-0000000000000000";
 const ADMIN = "a".repeat(40);
 
 interface Browser {
-  endpoint: string;
-  ecdh: ECDH;
-  auth: Buffer;
-  received: Record<string, unknown>[];
-  /** Status codes the push service answers with, consumed in order; then 201. */
+  token: string;
+  received: Record<string, string>[];
+  /** Status codes FCM answers with, consumed in order; then 200. */
   answers: number[];
 }
 const browsers = new Map<string, Browser>();
 
 function newBrowser(): Browser {
-  const ecdh = createECDH("prime256v1");
-  ecdh.generateKeys();
-  const b: Browser = {
-    endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`,
-    ecdh,
-    auth: randomBytes(16),
-    received: [],
-    answers: [],
-  };
-  browsers.set(b.endpoint, b);
+  const b: Browser = { token: `${randomUUID()}:APA91b${randomUUID()}`, received: [], answers: [] };
+  browsers.set(b.token, b);
   return b;
 }
 
-const subscription = (b: Browser) => ({
-  endpoint: b.endpoint,
-  keys: { p256dh: b.ecdh.getPublicKey().toString("base64url"), auth: b.auth.toString("base64url") },
-});
-
-function decrypt(b: Browser, body: Buffer) {
-  const salt = body.subarray(0, 16);
-  const server = body.subarray(21, 21 + body[20]!);
-  const data = body.subarray(21 + body[20]!);
-  const info = Buffer.concat([Buffer.from("WebPush: info\0"), b.ecdh.getPublicKey(), server]);
-  const ikm = Buffer.from(hkdfSync("sha256", b.ecdh.computeSecret(server), b.auth, info, 32));
-  const cek = Buffer.from(hkdfSync("sha256", ikm, salt, "Content-Encoding: aes128gcm\0", 16));
-  const nonce = Buffer.from(hkdfSync("sha256", ikm, salt, "Content-Encoding: nonce\0", 12));
-  const d = createDecipheriv("aes-128-gcm", cek, nonce);
-  d.setAuthTag(data.subarray(-16));
-  return JSON.parse(Buffer.concat([d.update(data.subarray(0, -16)), d.final()]).subarray(0, -1).toString());
-}
+const subscription = (b: Browser) => ({ token: b.token });
 
 async function until<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean = Boolean, ms = 8000): Promise<T> {
   const end = Date.now() + ms;
@@ -78,7 +52,6 @@ describe.skipIf(!RUN)("notifications end to end", () => {
   let app: FastifyInstance;
   let base: string;
   let prisma: (typeof import("@catgpt/db"))["prisma"];
-  let publicKey: string;
   const emails: { to: string[]; subject: string }[] = [];
   const whatsapps: { to: string; type: string; text?: { body: string }; template?: { name: string } }[] = [];
   const alice = randomUUID();
@@ -132,15 +105,23 @@ describe.skipIf(!RUN)("notifications end to end", () => {
   }
 
   beforeAll(async () => {
-    const { generateVapidKeys } = await import("./webpush.js");
-    const keys = generateVapidKeys();
-    publicKey = keys.publicKey;
+    const keys = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
     Object.assign(process.env, {
       DATABASE_URL: DB,
       SUPABASE_JWT_SECRET: JWT_SECRET,
-      VAPID_PUBLIC_KEY: keys.publicKey,
-      VAPID_PRIVATE_KEY: keys.privateKey,
-      VAPID_SUBJECT: "mailto:test@catgpt.test",
+      FIREBASE_SERVICE_ACCOUNT: JSON.stringify({
+        project_id: "catgpt-it",
+        client_email: "sender@catgpt-it.iam.gserviceaccount.com",
+        private_key: keys.privateKey,
+      }),
+      FIREBASE_API_KEY: "test-web-api-key",
+      FIREBASE_APP_ID: "1:123456:web:abc123",
+      FIREBASE_MESSAGING_SENDER_ID: "123456",
+      FIREBASE_VAPID_PUBLIC_KEY: "B".repeat(87),
       NOTIFY_ADMIN_TOKEN: ADMIN,
       RESEND_API_KEY: "re_test_not_real",
       EMAIL_FROM: "CatGPT <notify@catgpt.test>",
@@ -158,17 +139,19 @@ describe.skipIf(!RUN)("notifications end to end", () => {
         whatsapps.push(JSON.parse(String(init!.body)));
         return new Response(JSON.stringify({ messages: [{ id: `wamid.${randomUUID()}` }] }), { status: 200 });
       }
-      if (!url.startsWith("https://fcm.googleapis.com/")) return realFetch(input, init);
-      const b = browsers.get(url);
-      if (!b) return new Response(null, { status: 404 });
-      const answer = b.answers.shift();
-      if (answer) return new Response(null, { status: answer });
-      const authorization = (init!.headers as Record<string, string>).Authorization!;
-      const pub = Buffer.from(publicKey, "base64url");
-      const key = await importJWK({ kty: "EC", crv: "P-256", x: pub.subarray(1, 33).toString("base64url"), y: pub.subarray(33).toString("base64url") }, "ES256");
-      await jwtVerify(/t=([^,]+)/.exec(authorization)![1]!, key, { audience: "https://fcm.googleapis.com" });
-      b.received.push(decrypt(b, Buffer.from(init!.body as Uint8Array)));
-      return new Response(null, { status: 201 });
+      if (url === "https://oauth2.googleapis.com/token") {
+        const assertion = new URLSearchParams(String(init!.body)).get("assertion")!;
+        await jwtVerify(assertion, await importSPKI(keys.publicKey, "RS256"), { audience: url });
+        return new Response(JSON.stringify({ access_token: "it-access-token", expires_in: 3600 }));
+      }
+      if (url !== "https://fcm.googleapis.com/v1/projects/catgpt-it/messages:send") return realFetch(input, init);
+      expect((init!.headers as Record<string, string>).Authorization).toBe("Bearer it-access-token");
+      const { message } = JSON.parse(String(init!.body)) as { message: { token: string; data: Record<string, string> } };
+      const b = browsers.get(message.token);
+      const answer = b ? b.answers.shift() : 404;
+      if (answer) return new Response("{}", { status: answer });
+      b!.received.push(message.data);
+      return new Response(JSON.stringify({ name: "projects/catgpt-it/messages/1" }));
     });
 
     ({ prisma } = await import("@catgpt/db"));
@@ -207,11 +190,11 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     }
   });
 
-  it("registers devices and rejects endpoints that are not push services", async () => {
+  it("registers devices and rejects anything that is not a registration token", async () => {
     expect((await call(alice, "POST", "/notifications/devices", subscription(laptop))).status).toBe(201);
     expect((await call(alice, "POST", "/notifications/devices", subscription(phone))).status).toBe(201);
     expect((await call(bob, "POST", "/notifications/devices", subscription(bobsPhone))).status).toBe(201);
-    const evil = { ...subscription(newBrowser()), endpoint: "https://127.0.0.1/steal" };
+    const evil = { token: "https://127.0.0.1/steal-something" };
     expect((await call(alice, "POST", "/notifications/devices", evil)).status).toBe(400);
     expect((await call<{ items: unknown[] }>(alice, "GET", "/notifications/devices")).body.items).toHaveLength(2);
     // The second device raised a security alert.
@@ -234,7 +217,7 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     await settle();
     expect(await ofType(alice, "generation.completed")).toHaveLength(1);
     expect(laptop.received.filter((p) => p.id === created.notification.id)).toHaveLength(1);
-    expect(laptop.received.at(-1)).toMatchObject({ title: "Your image is ready", url: `/?chat=${turn.conversationId}`, silent: false });
+    expect(laptop.received.at(-1)).toMatchObject({ title: "Your image is ready", url: `/?chat=${turn.conversationId}`, silent: "false" });
     // Nothing leaked to the other account, on any channel.
     expect(theirs.events.filter((e) => e.kind === "created")).toHaveLength(0);
     expect(bobsPhone.received).toHaveLength(0);
@@ -325,13 +308,22 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     expect(laptop.received.filter((p) => p.id === n.id)).toHaveLength(0);
   });
 
+  it("drops a leftover direct Web Push subscription instead of sending to it", async () => {
+    const old = await prisma.pushDevice.create({
+      data: { userId: alice, endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`, p256dh: "old", auth: "old" },
+    });
+    const n = (await send("legacy device"))!;
+    await until(() => prisma.pushDevice.count({ where: { id: old.id } }), (c) => c === 0);
+    await until(() => laptop.received.find((p) => p.id === n.id));
+  });
+
   it("removes a device whose token has expired", async () => {
     const stale = newBrowser();
     await call(alice, "POST", "/notifications/devices", subscription(stale));
     await settle();
-    stale.answers = [410];
+    stale.answers = [404];
     const n = (await send("expired token"))!;
-    await until(() => prisma.pushDevice.count({ where: { endpoint: stale.endpoint } }), (c) => c === 0);
+    await until(() => prisma.pushDevice.count({ where: { endpoint: stale.token } }), (c) => c === 0);
     await until(() => deliveries(n.id), (d) => d.every((x) => x.status !== "pending" && x.status !== "sending"));
     expect(laptop.received.some((p) => p.id === n.id)).toBe(true);
   });
@@ -341,7 +333,7 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     expect(saved.body).toMatchObject({ sound: false, push: true, inApp: true });
     const quiet = (await send("quiet"))!;
     await until(() => laptop.received.find((p) => p.id === quiet.id));
-    expect(laptop.received.at(-1)).toMatchObject({ silent: true });
+    expect(laptop.received.at(-1)).toMatchObject({ silent: "true" });
 
     await call(alice, "PUT", "/notifications/preferences", { push: false });
     const noPush = (await send("no push"))!;
@@ -416,9 +408,9 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     expect(shared.received).toHaveLength(0);
 
     // Alice cannot unregister Bob's registration; Bob can.
-    await call(alice, "DELETE", "/notifications/devices", { endpoint: shared.endpoint });
-    expect(await prisma.pushDevice.count({ where: { endpoint: shared.endpoint } })).toBe(1);
-    expect((await call(bob, "DELETE", "/notifications/devices", { endpoint: shared.endpoint })).status).toBe(204);
+    await call(alice, "DELETE", "/notifications/devices", { token: shared.token });
+    expect(await prisma.pushDevice.count({ where: { endpoint: shared.token } })).toBe(1);
+    expect((await call(bob, "DELETE", "/notifications/devices", { token: shared.token })).status).toBe(204);
     await send("after sign out", bob);
     await settle();
     expect(shared.received).toHaveLength(0);

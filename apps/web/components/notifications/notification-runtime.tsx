@@ -197,10 +197,10 @@ export function NotificationRuntime() {
   });
 
   // Keep the server's copy of this browser's push token current.
-  const publicKey = config.data?.pushPublicKey;
+  const push = config.data?.push;
   useEffect(() => {
-    if (!userId || !publicKey) return;
-    const sync = () => void syncPush(userId, publicKey).catch((err) => console.warn("[push] sync failed:", err));
+    if (!userId || !push) return;
+    const sync = () => void syncPush(userId, push).catch((err) => console.warn("[push] sync failed:", err));
     sync();
     // Permission can be revoked in browser settings while the app is open.
     let status: PermissionStatus | null = null;
@@ -219,7 +219,7 @@ export function NotificationRuntime() {
       if (status) status.onchange = null;
       navigator.serviceWorker?.removeEventListener("message", onMessage);
     };
-  }, [userId, publicKey]);
+  }, [userId, push]);
 
   // A click on a push notification while CatGPT is already open.
   useEffect(() => {
