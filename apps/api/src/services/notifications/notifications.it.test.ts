@@ -80,6 +80,7 @@ describe.skipIf(!RUN)("notifications end to end", () => {
   let prisma: (typeof import("@catgpt/db"))["prisma"];
   let publicKey: string;
   const emails: { to: string[]; subject: string }[] = [];
+  const whatsapps: { to: string; type: string; text?: { body: string }; template?: { name: string } }[] = [];
   const alice = randomUUID();
   const bob = randomUUID();
   const tokens = new Map<string, string>();
@@ -144,6 +145,7 @@ describe.skipIf(!RUN)("notifications end to end", () => {
       RESEND_API_KEY: "re_test_not_real",
       EMAIL_FROM: "CatGPT <notify@catgpt.test>",
       OPENAI_API_KEY: "",
+      SOCIAL_TOKEN_KEY: "b".repeat(64),
     });
 
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -151,6 +153,10 @@ describe.skipIf(!RUN)("notifications end to end", () => {
       if (url.startsWith("https://api.resend.com/")) {
         emails.push(JSON.parse(String(init!.body)));
         return new Response("{}", { status: 200 });
+      }
+      if (url.startsWith("https://graph.facebook.com/")) {
+        whatsapps.push(JSON.parse(String(init!.body)));
+        return new Response(JSON.stringify({ messages: [{ id: `wamid.${randomUUID()}` }] }), { status: 200 });
       }
       if (!url.startsWith("https://fcm.googleapis.com/")) return realFetch(input, init);
       const b = browsers.get(url);
@@ -460,4 +466,75 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     await new Promise((r) => setTimeout(r, 2600));
     vi.stubGlobal("fetch", stubbed);
   });
+
+  it("raises a notification and one WhatsApp message when a lead's deadline arrives", async () => {
+    const { sweepDueFollowUps } = await import("../crm/followup-due.js");
+    const { istDay, morningIst } = await import("../crm/logic.js");
+    const { encryptToken } = await import("../../lib/social-crypto.js");
+    const day = istDay(new Date());
+    const morning = morningIst(day);
+    const later = new Date(morning.getTime() + 3600_000);
+    const owner = "919800000001";
+    const broker = "919800000002";
+
+    const brand = await prisma.brand.create({ data: { userId: alice, name: "Deadline Homes" } });
+    const number = await prisma.whatsappNumber.create({
+      data: { brandId: brand.id, createdById: alice, phoneNumberId: randomUUID(), wabaId: "waba", accessTokenEnc: encryptToken("test-token"), ownerPhone: owner, brokerPhones: [broker], alertTemplate: "lead_alert" },
+    });
+    await prisma.whatsappTemplate.create({ data: { numberId: number.id, name: "lead_alert", metaStatus: "approved", body: "{{1}} {{2}} {{3}}", variables: [], examples: [] } });
+    // The broker has not messaged in 24 h (template); the owner has (free text).
+    await prisma.whatsappContact.create({ data: { numberId: number.id, waId: owner, kind: "staff", lastInboundAt: new Date() } });
+    await prisma.whatsappContact.create({ data: { numberId: number.id, waId: "919811111111", brokerPhone: broker } });
+
+    const lead = (name: string, over: Record<string, unknown>, setAt: Date) =>
+      prisma.crmLead.create({
+        data: { brandId: brand.id, name, source: "call", followUpOn: new Date(`${day}T00:00:00Z`), activities: { create: { kind: "followup", text: "Follow-up set", createdAt: setAt } }, ...over },
+      });
+    const before = new Date(morning.getTime() - 86_400_000);
+    const brokered = await lead("Asha", { phone: "919811111111" }, before);
+    const inDigest = await lead("Ravi", {}, before);
+    const setToday = await lead("Meena", {}, new Date(morning.getTime() + 60_000));
+    const closed = await lead("Closed", { stage: "won" }, before);
+    const tomorrow = await lead("Tomorrow", { followUpOn: new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000) }, before);
+
+    // Nothing goes out before 09:00 India time.
+    await sweepDueFollowUps(new Date(morning.getTime() - 60_000));
+    expect(await ofType(alice, "crm.followup_due")).toHaveLength(0);
+    expect(whatsapps).toHaveLength(0);
+
+    laptop.received.length = 0;
+    await sweepDueFollowUps(later);
+    await sweepDueFollowUps(later);
+    const got = await ofType(alice, "crm.followup_due");
+    expect(got.map((n) => n.recordId).sort()).toEqual([brokered.id, inDigest.id, setToday.id].sort());
+    expect(got.find((n) => n.recordId === brokered.id)).toMatchObject({ category: "followups", title: "Follow up today: Asha", url: `/crm?brand=${brand.id}&lead=${brokered.id}` });
+    expect((await ofType(bob, "crm.followup_due"))).toHaveLength(0);
+    await until(() => laptop.received.filter((p) => String(p.title).startsWith("Follow up today")).length, (n) => n === 3);
+
+    expect(whatsapps.map((m) => [m.to, m.type]).sort()).toEqual([[owner, "text"], [broker, "template"]]);
+    expect(whatsapps.find((m) => m.to === owner)!.text!.body).toContain("Meena");
+    expect(whatsapps.find((m) => m.to === owner)!.text!.body).not.toContain("Ravi");
+    const history = await prisma.crmActivity.findMany({ where: { leadId: { in: [brokered.id, setToday.id, inDigest.id, closed.id, tomorrow.id] }, text: { startsWith: "WhatsApp deadline" } } });
+    expect(history.map((h) => h.leadId).sort()).toEqual([brokered.id, setToday.id].sort());
+    expect(history.every((h) => h.text.includes("sent to +"))).toBe(true);
+  }, 30_000);
+
+  it("records an undeliverable deadline message once instead of retrying forever", async () => {
+    const { sweepDueFollowUps } = await import("../crm/followup-due.js");
+    const { istDay, morningIst } = await import("../crm/logic.js");
+    const { encryptToken } = await import("../../lib/social-crypto.js");
+    const day = istDay(new Date());
+    const later = new Date(morningIst(day).getTime() + 3600_000);
+    const brand = await prisma.brand.create({ data: { userId: alice, name: "No Template Co" } });
+    await prisma.whatsappNumber.create({ data: { brandId: brand.id, createdById: alice, phoneNumberId: randomUUID(), wabaId: "waba", accessTokenEnc: encryptToken("test-token"), ownerPhone: "919800000009" } });
+    const l = await prisma.crmLead.create({ data: { brandId: brand.id, name: "Kiran", source: "call", followUpOn: new Date(`${day}T00:00:00Z`), activities: { create: { kind: "created", text: "Added", createdAt: later } } } });
+    const sent = whatsapps.length;
+    await sweepDueFollowUps(later);
+    await sweepDueFollowUps(later);
+    expect(whatsapps).toHaveLength(sent);
+    const rows = await prisma.crmActivity.findMany({ where: { leadId: l.id, text: { startsWith: "WhatsApp deadline" } } });
+    expect(rows.map((r) => r.text)).toEqual([expect.stringContaining("could not be delivered")]);
+    expect((await ofType(alice, "crm.followup_due")).some((n) => n.recordId === l.id)).toBe(true);
+  }, 30_000);
+
 });

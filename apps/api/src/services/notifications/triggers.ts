@@ -421,3 +421,24 @@ export const notifyDeliverable = safe(
     }
   },
 );
+
+/* -------------------------------- CRM leads ------------------------------- */
+
+export const notifyLeadFollowUpDue = safe("lead-followup", async (leadId: string, userId: string, day: string) => {
+  const dedupeKey = `crm-followup:${leadId}:${day}`;
+  if (await prisma.notification.findFirst({ where: { userId, dedupeKey }, select: { id: true } })) return;
+  const lead = await prisma.crmLead.findUnique({ where: { id: leadId }, include: { brand: { select: { name: true } } } });
+  if (!lead) return;
+  const who = lead.name?.trim() || (lead.igUsername ? `@${lead.igUsername}` : lead.phone ? `+${lead.phone}` : "a lead");
+  await notify({
+    userId,
+    category: "followups",
+    type: "crm.followup_due",
+    title: `Follow up today: ${who}`,
+    body: `${lead.brand.name}${lead.phone ? ` · +${lead.phone}` : ""}. The follow-up date for this lead is today.`,
+    module: "crm",
+    recordId: lead.id,
+    url: `/crm?brand=${lead.brandId}&lead=${lead.id}`,
+    dedupeKey,
+  });
+});

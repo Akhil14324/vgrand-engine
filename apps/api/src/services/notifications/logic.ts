@@ -2,7 +2,7 @@
 import type { NotificationCategory, NotificationPreferencesDto } from "@catgpt/types";
 
 /** Email is for things worth interrupting an inbox for; routine "ready" notices never go there. */
-const EMAIL_CATEGORIES = new Set<NotificationCategory>(["failures", "messages", "security", "announcements"]);
+const EMAIL_CATEGORIES = new Set<NotificationCategory>(["followups", "failures", "messages", "security", "announcements"]);
 
 /** Email waits this long, and is dropped if the notification was read meanwhile. */
 export const EMAIL_DELAY_MS = 5 * 60_000;

@@ -49,7 +49,7 @@ async function systemNotify(title: string, body: string, url: string, tag: strin
 }
 
 /**
- * Mounted once for signed-in users. Announces each due follow-up once per day as a toast
+ * Mounted once for signed-in users. Announces each overdue follow-up once per day as a toast
  * and, if the user allowed it, a system notification. Works while the app (or installed
  * PWA) is open; nothing is pushed to a closed browser.
  */
@@ -60,13 +60,14 @@ export function CrmReminderWatcher() {
   useEffect(() => {
     if (!data?.items.length) return;
     const seen = readSeen();
-    const fresh = data.items.filter((r) => !seen.includes(r.leadId));
+    // Follow-ups due today are announced by app notifications; this covers overdue ones.
+    const fresh = data.items.filter((r) => r.daysOverdue > 0 && !seen.includes(r.leadId));
     if (!fresh.length) return;
     writeSeen([...seen, ...fresh.map((r) => r.leadId)]);
     const first = fresh[0]!;
-    toast.info(fresh.length === 1 ? `${dueText(first)}: ${leadName(first)}` : `${fresh.length} lead follow-ups need you today`);
+    toast.info(fresh.length === 1 ? `${dueText(first)}: ${leadName(first)}` : `${fresh.length} lead follow-ups are overdue`);
     if (fresh.length === 1) void systemNotify("Lead follow-up", `${leadName(first)} - ${dueText(first)}`, leadHref(first), `crm-${first.leadId}`);
-    else void systemNotify("Lead follow-ups", `${fresh.length} leads are due or overdue`, "/crm", "crm-many");
+    else void systemNotify("Lead follow-ups", `${fresh.length} leads are overdue`, "/crm", "crm-many");
   }, [data]);
 
   return null;

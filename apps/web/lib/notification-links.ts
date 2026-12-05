@@ -32,7 +32,8 @@ export function applyNotificationUrl(url: string): { path: string; notificationI
     const tab = take("tab") === "team" ? "team" : null;
     if (workspaceId) useWorkspaceTarget.setState({ workspaceId, tab });
   }
-  const brand = take("brand");
+  // The CRM page reads ?brand=&lead= from the address itself.
+  const brand = u.pathname === "/crm" ? null : take("brand");
   if (brand) useBrandMode.getState().setBrandId(brand);
   return { path: `${u.pathname}${u.search}`, notificationId };
 }

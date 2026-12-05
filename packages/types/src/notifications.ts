@@ -7,6 +7,7 @@ import { z } from "zod";
 export const NOTIFICATION_CATEGORIES = [
   { id: "ai_results", label: "AI results", description: "Images, long replies, reviews and reels that are ready." },
   { id: "processing", label: "Background processing", description: "Documents and social posts finished in the background." },
+  { id: "followups", label: "Lead follow-ups", description: "A CRM lead's follow-up date has arrived." },
   { id: "failures", label: "Failures and errors", description: "Something you asked for could not be completed." },
   { id: "messages", label: "Team and approvals", description: "Team chat, approval requests and client decisions." },
   { id: "security", label: "Account and security", description: "Connected accounts, new devices and access changes." },

@@ -188,7 +188,15 @@ Results:
 
 After merging with the newer `main` (CRM, WhatsApp, marketing agents, SEO): typecheck passes, lint has no errors, API tests 650 passed and 42 opt-in skipped, the 26 notification tests pass, the migration applies to the current `main` schema with no drift, and the web production build succeeds. The browser run above was not repeated after the merge. `video-motion-ffmpeg.test.ts` needs port 3000 to be free.
 
-The CRM follow-up reminders (sidebar bell) stay as they were and are separate from this system.
+### Lead deadlines
+
+From 09:00 India time on a lead's follow-up date (checked every 2 minutes, so a date set later that day is picked up too):
+
+- The lead's owner (else the brand owner) gets a "Lead follow-ups" notification: bell, live alert, push, and email if opted in.
+- The broker handling the lead gets a WhatsApp message; with no broker, the brand owner's number does. Leads the owner already had in the 09:00 digest are not sent to the owner again.
+- Outside WhatsApp's 24-hour window the brand needs an approved alert template. Each attempt, delivered or not, is written to the lead's history.
+
+This sends WhatsApp messages, not voice calls. The CRM sidebar bell stays; its own pop-ups now cover only overdue leads.
 
 **Not verified**
 
