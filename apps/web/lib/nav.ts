@@ -17,6 +17,7 @@ import {
   Target,
   TrendingUp,
   Store,
+  QrCode,
   type LucideIcon,
 } from "lucide-react";
 
@@ -55,6 +56,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { icon: Bot, label: "Marketing Agents", href: "/marketing-agents" },
       { icon: SearchCheck, label: "Local SEO", href: "/seo" },
       { icon: Contact, label: "CRM", href: "/crm" },
+      { icon: QrCode, label: "Review QR", href: "/review-qr" },
       { icon: Instagram, label: "Instagram", href: "/instagram" },
       { icon: BarChart3, label: "Instagram Insights", href: "/instagram-insights" },
       { icon: Compass, label: "Brand Strategist", href: "/guava" },

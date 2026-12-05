@@ -88,6 +88,7 @@ model Brand {
   siteVisits          SiteVisit[]
   objectionReports    ObjectionReport[]
   seoSite             SeoSite?
+  reviewLocations     ReviewLocation[]
   seoReports          SeoReport[]
 
   @@index([userId])
@@ -2026,4 +2027,57 @@ model NotificationPreference {
   sound           Boolean  @default(true)
   mutedCategories String[]
   updatedAt       DateTime @updatedAt
+}
+
+// ---- Review QR (AI Google reviews) ----
+
+/// One branch/location of a brand with its own QR code. The public scan page is
+/// /r/<slug>; slug is random so the QR can't be enumerated.
+model ReviewLocation {
+  id             String             @id @default(uuid())
+  brandId        String
+  brand          Brand              @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name           String
+  slug           String             @unique
+  /// Where "Post on Google" sends the customer (a Google write-review link).
+  googleReviewUrl String
+  /// Ratings at or above this go to Google; below it go to the private form.
+  minPublicStars Int                @default(4)
+  /// Owner's extra instructions for the AI (tone, language, things to mention).
+  promptStyle    String             @default("") @db.Text
+  /// SEO keywords the AI may weave in when they fit what the customer rated.
+  keywords       Json               @default("[]")
+  active         Boolean            @default(true)
+  scanCount      Int                @default(0)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  submissions    ReviewSubmission[]
+
+  @@index([brandId, createdAt])
+}
+
+/// One customer pass through the flow (created when they pick a star rating).
+model ReviewSubmission {
+  id          String         @id @default(uuid())
+  locationId  String
+  location    ReviewLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  rating      Int
+  /// "google" (public route) | "private" (feedback form)
+  outcome     String
+  /// AI/fallback suggestions shown to the customer (string[]).
+  suggestions Json           @default("[]")
+  /// The suggestion the customer copied.
+  copiedText  String?
+  copiedAt    DateTime?
+  /// Set when they are sent on to Google (copy -> redirect is one action).
+  redirectedAt DateTime?
+  feedback    String?        @db.Text
+  contactName String?
+  contactPhone String?
+  /// new | resolved (private feedback inbox)
+  status      String         @default("new")
+  createdAt   DateTime       @default(now())
+
+  @@index([locationId, createdAt(sort: Desc)])
+  @@index([locationId, outcome, status])
 }
