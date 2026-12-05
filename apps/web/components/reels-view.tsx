@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { RequireAuth } from "@/components/require-auth";
 import { useRef, useState } from "react";
 import Link from "next/link";
@@ -103,6 +104,7 @@ function Reels() {
             {budget.data.capUsd !== null && ` of $${budget.data.capUsd.toFixed(2)}`}
           </span>
         )}
+        <NotificationBell className="ml-auto" />
       </header>
 
       <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-3 sm:p-4 md:grid-cols-[260px_1fr]">

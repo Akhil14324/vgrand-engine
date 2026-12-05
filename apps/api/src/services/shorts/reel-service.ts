@@ -1,3 +1,4 @@
+import { notifyReelSettled } from "../notifications/triggers.js";
 import { randomUUID } from "node:crypto";
 import { copyFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -1238,6 +1239,7 @@ export async function runReelRender(reelId: string, opts: { instructions?: strin
     },
   });
   log.info("reel.done", { reelId, durationSec: probe.durationSec, bytes: probe.sizeBytes, warnings: warnings.length });
+  void notifyReelSettled(reelId);
 }
 
 /** A brand colour bright and saturated enough to read as a subtitle highlight on dark outlines, or null. */
@@ -1259,6 +1261,7 @@ async function markReelFailed(job: ShortsJobRow, message: string) {
     where: { id: reelId, status: { in: ["queued", "rendering"] } },
     data: { status: "failed", stage: null, error: message.slice(0, 4000) },
   });
+  await notifyReelSettled(reelId);
 }
 
 export function registerReelHandlers(): void {

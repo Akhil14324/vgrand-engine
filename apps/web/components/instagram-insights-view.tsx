@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft, Loader2, RefreshCw, Sparkles } from "lucide-react";
@@ -35,6 +36,7 @@ export function InstagramInsightsView() {
             <h1 className="font-display text-2xl font-medium tracking-[-0.02em]">Instagram Insights</h1>
             <p className="truncate text-xs text-muted-foreground">Views, reach and watch time from Instagram, and what to post next</p>
           </div>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-4xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">

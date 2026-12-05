@@ -1,5 +1,6 @@
 "use client";
 
+import { disablePush, dropLocalPush } from "./push";
 import {
   createContext,
   useContext,
@@ -56,7 +57,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Cached chats, brands and UI state belong to one account: drop them when
     // the session ends or a different user signs in on this browser.
     let currentUserId: string | null = null;
-    const { data: sub } = client.auth.onAuthStateChange((_evt, session) => {
+    const { data: sub } = client.auth.onAuthStateChange((evt, session) => {
+      // The session can end without signOut() here (expiry, another tab):
+      // this browser must stop receiving that account's push messages.
+      if (evt === "SIGNED_OUT") void dropLocalPush().catch(() => {});
       const nextId = session?.user?.id ?? null;
       if (currentUserId !== nextId) {
         if (currentUserId !== null || nextId === null) {
@@ -101,6 +105,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return Boolean(data.session);
       },
       signOut: async () => {
+        // While the session is still valid, remove this browser's push token.
+        await Promise.race([
+          disablePush().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 4000)),
+        ]);
         await client?.auth.signOut();
       },
     };

@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { RequireAuth } from "@/components/require-auth";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
@@ -130,6 +131,7 @@ function BrandContent() {
         <h1 className="font-display text-2xl font-medium tracking-[-0.02em]">
           Brand
         </h1>
+        <NotificationBell className="ml-auto" />
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[260px_1fr]">

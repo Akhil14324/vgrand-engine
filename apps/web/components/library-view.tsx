@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { RequireAuth } from "@/components/require-auth";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -105,6 +106,7 @@ function LibraryContent() {
           Library
         </h1>
         <UploadButton />
+        <NotificationBell className="ml-auto" />
       </header>
 
       <LibraryViewer generation={viewing} onClose={() => setViewing(null)} />

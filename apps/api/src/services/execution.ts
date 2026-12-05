@@ -1,3 +1,4 @@
+import { notifyDeliverable } from "./notifications/triggers.js";
 import { prisma, type Deliverable, type ExecEvent, type ExecTask, type Prisma, type Strategy } from "@catgpt/db";
 import {
   DELIVERABLE_STATUS_LABELS,
@@ -494,6 +495,7 @@ export async function deliverableAction(userId: string, id: string, action: "sub
     await prisma.deliverable.update({ where: { id }, data: { status: next, decidedById: userId, decidedAt: now, decisionNote: note?.trim() || null } });
     await log({ strategyId: d.strategyId, deliverableId: id, userId, kind: action === "approve" ? "approved" : action === "reject" ? "rejected" : "changes_requested", note });
   }
+  if (action !== "reopen") void notifyDeliverable(id, action, userId);
   return deliverableDetail(userId, id);
 }
 

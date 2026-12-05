@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,6 +39,7 @@ export function SeoView() {
             <h1 className="flex items-center gap-1.5 font-display text-lg font-semibold leading-tight tracking-tight"><Search className="size-5" /> Local SEO</h1>
             <p className="truncate text-xs text-muted-foreground">Audit your website for local search, and the keywords to push now</p>
           </div>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-5xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">

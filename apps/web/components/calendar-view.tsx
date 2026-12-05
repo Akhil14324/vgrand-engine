@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { RequireAuth } from "@/components/require-auth";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -439,6 +440,7 @@ function CalendarContent() {
             <Sparkles /> AI Fill Calendar
           </Button>
         </div>
+        <NotificationBell />
       </header>
 
       {proposedByPlan.map(([planId, n]) => (

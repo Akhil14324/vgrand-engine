@@ -1,3 +1,4 @@
+import { notifyMemberAdded, notifyMemberJoined, notifyMemberRemoved, notifyTeamMessage } from "../services/notifications/triggers.js";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { prisma } from "@catgpt/db";
@@ -92,11 +93,11 @@ export async function teamRoutes(app: FastifyInstance) {
     if (user.id === ws.userId) {
       throw new HttpError(409, "That is you - you own this workspace.");
     }
-    await prisma.workspaceMember.upsert({
-      where: { workspaceId_userId: { workspaceId: id, userId: user.id } },
-      create: { workspaceId: id, userId: user.id },
-      update: {},
+    const added = await prisma.workspaceMember.createMany({
+      data: [{ workspaceId: id, userId: user.id }],
+      skipDuplicates: true,
     });
+    if (added.count) void notifyMemberAdded(id, user.id);
     return reply.code(201).send({ ok: true });
   });
 
@@ -111,9 +112,10 @@ export async function teamRoutes(app: FastifyInstance) {
     if (userId === ws.userId) {
       throw new HttpError(400, "The owner cannot leave - delete the workspace instead");
     }
-    await prisma.workspaceMember.deleteMany({
+    const removed = await prisma.workspaceMember.deleteMany({
       where: { workspaceId: id, userId },
     });
+    if (removed.count && !isSelf) void notifyMemberRemoved(id, userId);
     return reply.code(204).send();
   });
 
@@ -188,13 +190,11 @@ export async function teamRoutes(app: FastifyInstance) {
       const { token } = req.params as { token: string };
       const { workspace } = await loadInvite(token);
       if (workspace.userId !== req.userId) {
-        await prisma.workspaceMember.upsert({
-          where: {
-            workspaceId_userId: { workspaceId: workspace.id, userId: req.userId },
-          },
-          create: { workspaceId: workspace.id, userId: req.userId },
-          update: {},
+        const joined = await prisma.workspaceMember.createMany({
+          data: [{ workspaceId: workspace.id, userId: req.userId }],
+          skipDuplicates: true,
         });
+        if (joined.count) void notifyMemberJoined(workspace.id, req.userId);
       }
       return { workspaceId: workspace.id, workspaceName: workspace.name };
     },
@@ -266,6 +266,7 @@ export async function teamRoutes(app: FastifyInstance) {
           question: stripMention(body) || body,
         });
       }
+      void notifyTeamMessage(message.id);
       return reply.code(201).send({
         message: toMessageDto(message),
         ai: ai ? toMessageDto(ai) : null,

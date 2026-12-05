@@ -117,6 +117,15 @@ const envSchema = z.object({
   /** Email via Resend (weekly report, newsletters). EMAIL_FROM must be on a domain verified in Resend. */
   RESEND_API_KEY: opt(z.string().min(1)),
   EMAIL_FROM: opt(z.string().min(3)),
+  /** Web Push (VAPID). Generate once: pnpm --filter @catgpt/api notifications:keys */
+  VAPID_PUBLIC_KEY: opt(z.string().regex(/^[A-Za-z0-9_-]{87}$/, "expected an 87-char base64url public key")),
+  VAPID_PRIVATE_KEY: opt(z.string().regex(/^[A-Za-z0-9_-]{43}$/, "expected a 43-char base64url private key")),
+  /** "mailto:you@domain" or an https URL: how a push service can reach you. */
+  VAPID_SUBJECT: opt(z.string().regex(/^(mailto:|https:\/\/).+/)),
+  /** Secret for POST /admin/notifications/announcements. Unset = endpoint disabled. */
+  NOTIFY_ADMIN_TOKEN: opt(z.string().min(32)),
+  /** Read and deleted notifications older than this many days are purged. */
+  NOTIFICATION_RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
   META_APP_ID: opt(z.string().min(1)),
   META_APP_SECRET: opt(z.string().min(1)),
   /** Facebook Login for Business configuration ID. When set, login uses config_id instead of scope. */
@@ -222,6 +231,9 @@ export const env = {
   /** Meta needs the app credentials plus the token key to store what it returns. */
   get metaConfigured(): boolean {
     return Boolean(this.META_APP_ID && this.META_APP_SECRET && this.SOCIAL_TOKEN_KEY);
+  },
+  get pushConfigured(): boolean {
+    return Boolean(this.VAPID_PUBLIC_KEY && this.VAPID_PRIVATE_KEY);
   },
   get emailConfigured(): boolean {
     return Boolean(this.RESEND_API_KEY);

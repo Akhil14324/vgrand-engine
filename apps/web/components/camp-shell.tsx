@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import Link from "next/link";
 import { ArrowLeft, ListChecks, Target, TrendingUp } from "lucide-react";
 import type { BrandDto } from "@catgpt/types";
@@ -89,6 +90,7 @@ function ShellInner({
             ))}
           </Select>
         )}
+        <NotificationBell />
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-4 sm:py-6">

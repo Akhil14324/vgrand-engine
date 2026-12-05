@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Plus } from "lucide-react";
@@ -32,6 +33,7 @@ export function WhatsappView() {
             <h1 className="font-display text-lg font-semibold leading-tight tracking-tight">WhatsApp</h1>
             <p className="truncate text-xs text-muted-foreground">One number per brand: a lead bot, a team inbox and approved broadcasts</p>
           </div>
+          <NotificationBell />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl space-y-4 px-3 py-4 sm:px-4 sm:py-6">

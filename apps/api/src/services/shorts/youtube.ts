@@ -1,3 +1,4 @@
+import { notifyShortsChannelReauth } from "../notifications/triggers.js";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Prisma, prisma } from "@catgpt/db";
@@ -153,6 +154,7 @@ const inflight = new Map<string, Promise<string>>();
 async function markReauth(channelId: string, reason: string): Promise<void> {
   await prisma.shortsChannel.update({ where: { id: channelId }, data: { ytStatus: "reauth_required", ytStatusReason: reason } });
   await recordEvent({ channelId, level: "warn", type: "youtube.reauth_required", message: reason });
+  void notifyShortsChannelReauth(channelId);
 }
 
 /** A usable access token, refreshed when it expires within 2 minutes. Throws ManualFallback when auth is gone. */

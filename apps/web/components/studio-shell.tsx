@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -137,6 +138,7 @@ export function StudioShell() {
           {activeConversationId && conversation && (
             <ChatMenu conversationId={activeConversationId} title={conversation.title} />
           )}
+          <NotificationBell />
           <Button
             variant="ghost"
             size="icon"

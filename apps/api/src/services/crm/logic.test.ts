@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { crmLeadCreateSchema, crmLeadUpdateSchema, csvToImportRows, followUpDue, parseCsv, toCsv } from "@catgpt/types";
-import { cleanFields, editFields, mergeLeads, type Mergeable } from "./logic.js";
+import { cleanFields, editFields, followUpSweepDay, mergeLeads, morningIst, type Mergeable } from "./logic.js";
 
 const lead = (over: Partial<Mergeable> = {}): Mergeable => ({
   name: null, phone: null, igUserId: null, igUsername: null, stage: "new", ownerId: null, followUpOn: null, fields: {},
@@ -88,5 +88,16 @@ describe("follow-up digest", () => {
     expect(t).toContain("2 lead follow-ups due");
     expect(t).toContain("Ravi (+919876543210) - overdue since 2026-11-29");
     expect(t).toContain("1 more");
+  });
+});
+
+describe("lead deadline timing", () => {
+  it("announces a date from 09:00 India time, not before", () => {
+    expect(morningIst("2026-12-05").toISOString()).toBe("2026-12-05T03:30:00.000Z");
+    expect(followUpSweepDay(new Date("2026-12-05T03:29:59Z"))).toBeNull();
+    expect(followUpSweepDay(new Date("2026-12-05T03:30:00Z"))).toBe("2026-12-05");
+    expect(followUpSweepDay(new Date("2026-12-05T18:29:00Z"))).toBe("2026-12-05");
+    // Past midnight in India: the next date waits for its own morning.
+    expect(followUpSweepDay(new Date("2026-12-05T18:31:00Z"))).toBeNull();
   });
 });

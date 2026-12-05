@@ -1,3 +1,4 @@
+import { notifyGuavaAudit } from "./notifications/triggers.js";
 import { prisma, type Brand, type GuavaContentAudit, type Prisma } from "@catgpt/db";
 import {
   GUAVA_COMPETITOR_REELS,
@@ -740,6 +741,7 @@ async function runContentAudit(id: string) {
         completedAt: new Date(),
       },
     });
+    void notifyGuavaAudit(id);
   } catch (err) {
     console.error("[guava-content] review failed", id, err instanceof Error ? err.message : err);
     await prisma.guavaContentAudit
@@ -754,6 +756,7 @@ async function runContentAudit(id: string) {
               : `Brand Strategist couldn't finish the review (${clip(failureReason(err), 160)}). Please try again.`,
         },
       })
+      .then(() => notifyGuavaAudit(id))
       .catch(() => {});
   }
 }

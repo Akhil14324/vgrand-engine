@@ -39,6 +39,9 @@ model User {
   shortsReels       ShortsReel[]
   shortsSettings    ShortsSettings?
   shortsReports     ShortsReport[]
+  notifications     Notification[]
+  pushDevices       PushDevice[]
+  notificationPrefs NotificationPreference?
 }
 
 // A brand profile: guided questionnaire answers + a compact digest that is
@@ -1948,4 +1951,79 @@ model SeoReport {
   createdAt DateTime @default(now())
 
   @@index([brandId, kind, createdAt(sort: Desc)])
+}
+
+// ---- Notifications ----
+
+model Notification {
+  id         String                 @id @default(uuid())
+  userId     String
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   String // see NOTIFICATION_CATEGORIES in @catgpt/types
+  type       String // event name, e.g. "generation.completed"
+  title      String
+  body       String                 @db.Text
+  module     String
+  recordId   String?
+  url        String // in-app path
+  inApp      Boolean                @default(true) // false: delivered by push/email only
+  readAt     DateTime?
+  deletedAt  DateTime? // soft delete keeps the dedupe key, so a retried event cannot recreate it
+  dedupeKey  String?
+  createdAt  DateTime               @default(now())
+  deliveries NotificationDelivery[]
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt(sort: Desc), id])
+  @@index([userId, readAt])
+  @@index([createdAt])
+}
+
+// Outbox for the channels that can fail (push, email): one row per target, retried with backoff.
+model NotificationDelivery {
+  id             String       @id @default(uuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  channel        String // push | email
+  target         String // push: PushDevice id, email: "email"
+  deviceId       String?
+  device         PushDevice?  @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  status         String       @default("pending") // pending | sending | sent | failed | skipped
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime     @default(now())
+  lockedUntil    DateTime?
+  lastError      String?
+  sentAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@unique([notificationId, channel, target])
+  @@index([status, nextAttemptAt])
+  @@index([deviceId])
+}
+
+// A browser (or installed PWA) that agreed to receive push notifications.
+model PushDevice {
+  id         String                 @id @default(uuid())
+  userId     String
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String                 @unique // one browser belongs to one account at a time
+  p256dh     String
+  auth       String
+  userAgent  String?
+  createdAt  DateTime               @default(now())
+  lastSeenAt DateTime               @default(now())
+  deliveries NotificationDelivery[]
+
+  @@index([userId])
+}
+
+model NotificationPreference {
+  userId          String   @id
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inApp           Boolean  @default(true)
+  push            Boolean  @default(true)
+  email           Boolean  @default(false)
+  sound           Boolean  @default(true)
+  mutedCategories String[]
+  updatedAt       DateTime @updatedAt
 }

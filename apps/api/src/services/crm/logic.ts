@@ -84,6 +84,15 @@ export function nextMorningIst(now: Date): Date {
 /** Today's date in India as YYYY-MM-DD. */
 export const istDay = (now: Date) => new Date(now.getTime() + IST_MS).toISOString().slice(0, 10);
 
+/** 09:00 India time on a YYYY-MM-DD date. */
+export const morningIst = (day: string) => new Date(Date.parse(`${day}T09:00:00Z`) - IST_MS);
+
+/** The date whose follow-ups may be announced now: today in India, from 09:00. Null before that. */
+export function followUpSweepDay(now: Date): string | null {
+  const day = istDay(now);
+  return now >= morningIst(day) ? day : null;
+}
+
 export interface DigestLead {
   name: string | null;
   phone: string | null;
