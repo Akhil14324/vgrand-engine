@@ -15,11 +15,13 @@ service.ts notify()                    preferences, dedupe, never throws
         └── NotificationDelivery               outbox: one row per device / email
         │
         ├── services/events.ts ─► GET /notifications/stream ─► bell, badge, alert
-        └── delivery.ts ─► webpush.ts ─► browser push service ─► public/sw.js
+        └── delivery.ts ─► fcm.ts ─► Firebase Cloud Messaging ─► public/sw.js
                        └─► Resend (email)
 ```
 
-**Why standard Web Push and not the Firebase SDK.** CatGPT is a PWA with an existing service worker, Supabase auth and Postgres. It has no Firebase project and no native mobile app. Web Push with VAPID (RFC 8292, payloads encrypted per RFC 8291) is the browser standard: Chrome and Android deliver it through FCM, Edge through Windows push, Firefox and Safari through their own services. It needs no Firebase project, no service-account key and no new npm package (`node:crypto` plus the existing `jose`). **There are no Firebase configuration requirements.** If a native app is added later, FCM/APNs can be added as another `NotificationDelivery` channel.
+**Push goes through Firebase Cloud Messaging (FCM).** The browser gets a registration token from the Firebase web SDK, using CatGPT's own service worker. The API sends data-only messages through the FCM HTTP v1 API, signed in with a service account, using only `fetch` and the existing `jose` (no `firebase-admin`). The web app has one new package, `firebase`, loaded only when push is used.
+
+**The earlier direct Web Push (VAPID signing and encryption done by CatGPT) is retired.** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are no longer read and can be deleted from the host. A browser that registered the old way registers with Firebase the next time CatGPT is opened there; a leftover old row is deleted on the first attempt to send to it.
 
 **Technologies reused:** Fastify, Prisma/Postgres, the existing Redis pub/sub or in-process event emitter, Server-Sent Events, the existing service worker and PWA manifest, React Query, Zustand, the existing UI components, Resend's HTTP API.
 
@@ -27,7 +29,7 @@ service.ts notify()                    preferences, dedupe, never throws
 
 - A unique `(userId, dedupeKey)` makes repeated triggers create one notification.
 - Delivery goes through an outbox. A row is claimed with a conditional update, so several API/worker processes never send it twice. Temporary failures retry after 30 s, 2 min, 10 min and 1 h (5 attempts). A 15 s sweep also recovers work left by a restart.
-- A push service answering 404/410 deletes the device.
+- FCM answering that a token is unregistered (or belongs to another project) deletes the device.
 - Anything already read, deleted, muted or switched off by the time of sending is skipped. Email waits 5 minutes and is dropped if the notification was read.
 - Sending never blocks the request or job that caused it.
 - Push is "at least once": if a process dies after the push service accepts a message but before the row is saved, it is sent again. The service worker tags by notification id, so it replaces rather than stacks.
@@ -37,8 +39,8 @@ service.ts notify()                    preferences, dedupe, never throws
 **Security**
 
 - Every query is scoped to the signed-in user; another user's id answers 404.
-- The VAPID private key stays on the API. The browser only receives the public key.
-- Push endpoints are accepted only for the known browser push hosts over HTTPS (prevents server-side request forgery).
+- The service account key stays on the API. The browser only receives the public web settings and the certificate public key.
+- Browsers register an opaque token. The server only ever posts to Google, at fixed addresses.
 - A browser belongs to one account at a time; signing out removes it. Adding a new device raises a security notification.
 - Notification links must be paths inside the app.
 - Announcements need a server-side admin token and are disabled when it is unset.
@@ -77,19 +79,21 @@ To add a trigger: write it in `triggers.ts` with a dedupe key and call it where 
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `VAPID_PUBLIC_KEY` | for push | Web Push public key |
-| `VAPID_PRIVATE_KEY` | for push | Web Push private key (secret) |
-| `VAPID_SUBJECT` | recommended | `mailto:you@domain` or the site's https URL |
+| `FIREBASE_SERVICE_ACCOUNT` | for push | service account key: the JSON on one line, or base64 (**secret**) |
+| `FIREBASE_API_KEY` | for push | web app `apiKey` |
+| `FIREBASE_APP_ID` | for push | web app `appId` |
+| `FIREBASE_MESSAGING_SENDER_ID` | for push | web app `messagingSenderId` |
+| `FIREBASE_VAPID_PUBLIC_KEY` | for push | public key under Cloud Messaging, Web Push certificates |
 | `NOTIFY_ADMIN_TOKEN` | optional | 32+ characters; enables announcements |
 | `NOTIFICATION_RETENTION_DAYS` | optional | default 90; read or deleted notifications older than this are removed |
 | `RESEND_API_KEY`, `EMAIL_FROM` | for email | already declared in CatGPT |
 | `WEB_ORIGIN` | existing | used for links in email |
 
-The web app needs no new variables. Without VAPID keys, in-app notifications work and the settings page says push is not configured.
+The web app needs no new variables: it reads the public settings from `GET /notifications/config`. The certificate's *private* key is not used (FCM signs the push itself). Without all five Firebase variables, in-app notifications work and the settings page says push is not configured.
 
 ## 5. Database
 
-Migration `packages/db/prisma/migrations/20261205120000_notifications`. It only **adds** four tables (`Notification`, `NotificationDelivery`, `PushDevice`, `NotificationPreference`) with their indexes and foreign keys. No existing table or row is changed.
+Migration `packages/db/prisma/migrations/20261205120000_notifications`. It only **adds** four tables (`Notification`, `NotificationDelivery`, `PushDevice`, `NotificationPreference`) with their indexes and foreign keys. No existing table or row is changed. In `PushDevice`, the `endpoint` column holds the FCM token; `p256dh` and `auth` are unused leftovers of the old Web Push and are left empty.
 
 ## 6. API
 
@@ -105,11 +109,11 @@ All routes need the Supabase bearer token except the admin one.
 | `DELETE /notifications/:id` | delete one |
 | `DELETE /notifications` | clear all |
 | `POST /notifications/test` | notify yourself (5 per minute) |
-| `GET /notifications/config` | push public key, email availability |
+| `GET /notifications/config` | public Firebase settings, email availability |
 | `GET`, `PUT /notifications/preferences` | preferences |
 | `GET /notifications/devices` | list devices |
-| `POST /notifications/devices` | register or refresh a subscription |
-| `DELETE /notifications/devices` (body `{endpoint}`), `DELETE /notifications/devices/:id` | remove |
+| `POST /notifications/devices` (body `{token}`) | register or refresh a browser |
+| `DELETE /notifications/devices` (body `{token}`), `DELETE /notifications/devices/:id` | remove |
 | `POST /admin/notifications/announcements` (`x-admin-token`) | announcement to all users, or to `userIds`; the same `id` never notifies twice |
 
 Notifications are created only by the server. There is no public "create" endpoint.
@@ -124,19 +128,19 @@ curl -X POST "$API_URL/admin/notifications/announcements" \
 
 ## 7. Code map
 
-- API: `apps/api/src/services/notifications/`, `routes/notifications.ts`, `notification-keys.ts`; generic per-user publish/subscribe in `services/events.ts`; scheduler started with the generation worker; trigger calls in the modules listed in section 2.
+- API: `apps/api/src/services/notifications/`, `routes/notifications.ts`, generic per-user publish/subscribe in `services/events.ts`; scheduler started with the generation worker; trigger calls in the modules listed in section 2.
 - Shared types: `packages/types/src/notifications.ts`.
 - Web: `components/notifications/`, `app/notifications/`, `lib/push.ts`, `lib/notification-hooks.ts`, `lib/notification-links.ts`, `public/sw.js` (push, click, token rotation), bell added to page headers, runtime mounted in `app/providers.tsx`, push removed on sign-out in `lib/auth.tsx`.
 
 ## 8. Deployment
 
-1. Generate keys once, locally:
-   ```bash
-   pnpm --filter @catgpt/api notifications:keys
-   ```
-2. Add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (and optionally `NOTIFY_ADMIN_TOKEN`) to the **API** service on Railway, and to the worker service if it runs separately. Never commit them. Keep them stable: new keys invalidate every subscription (browsers re-subscribe the next time the app is opened).
+1. In the Firebase console, for one project:
+   - Project settings, General, Your apps: add a **Web** app and note `apiKey`, `appId`, `messagingSenderId`.
+   - Project settings, Cloud Messaging, Web Push certificates: generate a key pair and note the **public** key.
+   - Project settings, Service accounts: **Generate new private key** (downloads a JSON file). Check "Firebase Cloud Messaging API (V1)" is enabled.
+2. Add the five `FIREBASE_*` variables (and optionally `NOTIFY_ADMIN_TOKEN`) to the **API** service on Railway, and to the worker service if it runs separately. Never commit them; delete the downloaded JSON file afterwards.
 3. Deploy the API. `railway.json` runs `prisma migrate deploy`, which creates the new tables. Check the deploy log shows the migration applied: the start command falls back to `migrate status` if deploy fails.
-4. Deploy the web app. It must be served over HTTPS. The service worker version moved to `v3`.
+4. Deploy the web app. It must be served over HTTPS. The service worker version moved to `v4`.
 5. Verify: sign in, open Notifications then Settings, turn push on, press "Send a test notification" with the app in another tab or minimised.
 
 Rollback: redeploy the previous version. The new tables can stay.
@@ -153,6 +157,8 @@ Rollback: redeploy the previous version. The new tables can stay.
 Push needs the user's permission. The operating system's focus modes and battery savers can delay or hide it. If a CatGPT window is focused, the in-app alert is shown instead of a system notification (except on Safari/iOS, which requires every push to be shown).
 
 ## 10. Testing
+
+**After the move to Firebase:** the results below that mention real Web Push describe the retired transport. Delivery through a real Firebase project has not been tested yet.
 
 Run on 2026-12-03 against local throwaway databases. Production was not touched.
 

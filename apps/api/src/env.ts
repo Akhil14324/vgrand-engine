@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseServiceAccount } from "./services/notifications/fcm.js";
 
 const bool = z
   .string()
@@ -117,11 +118,19 @@ const envSchema = z.object({
   /** Email via Resend (weekly report, newsletters). EMAIL_FROM must be on a domain verified in Resend. */
   RESEND_API_KEY: opt(z.string().min(1)),
   EMAIL_FROM: opt(z.string().min(3)),
-  /** Web Push (VAPID). Generate once: pnpm --filter @catgpt/api notifications:keys */
-  VAPID_PUBLIC_KEY: opt(z.string().regex(/^[A-Za-z0-9_-]{87}$/, "expected an 87-char base64url public key")),
-  VAPID_PRIVATE_KEY: opt(z.string().regex(/^[A-Za-z0-9_-]{43}$/, "expected a 43-char base64url private key")),
-  /** "mailto:you@domain" or an https URL: how a push service can reach you. */
-  VAPID_SUBJECT: opt(z.string().regex(/^(mailto:|https:\/\/).+/)),
+  /**
+   * Push notifications (Firebase Cloud Messaging). All five, or push is off.
+   * The service account JSON (as is, or base64) is a secret.
+   */
+  FIREBASE_SERVICE_ACCOUNT: opt(
+    z.string().refine((v) => parseServiceAccount(v) !== null, "expected a Firebase service account JSON key"),
+  ),
+  /** The next four are the public web app settings; the API hands them to the browser. */
+  FIREBASE_API_KEY: opt(z.string().min(10)),
+  FIREBASE_APP_ID: opt(z.string().regex(/^\d+:\d+:web:[0-9a-f]+$/, "expected a web app id like 1:123:web:abc")),
+  FIREBASE_MESSAGING_SENDER_ID: opt(z.string().regex(/^\d+$/)),
+  /** The Web Push certificate's public key (Cloud Messaging settings). */
+  FIREBASE_VAPID_PUBLIC_KEY: opt(z.string().regex(/^[A-Za-z0-9_-]{87}$/, "expected an 87-char base64url public key")),
   /** Secret for POST /admin/notifications/announcements. Unset = endpoint disabled. */
   NOTIFY_ADMIN_TOKEN: opt(z.string().min(32)),
   /** Read and deleted notifications older than this many days are purged. */
@@ -233,7 +242,13 @@ export const env = {
     return Boolean(this.META_APP_ID && this.META_APP_SECRET && this.SOCIAL_TOKEN_KEY);
   },
   get pushConfigured(): boolean {
-    return Boolean(this.VAPID_PUBLIC_KEY && this.VAPID_PRIVATE_KEY);
+    return Boolean(
+      this.FIREBASE_SERVICE_ACCOUNT &&
+        this.FIREBASE_API_KEY &&
+        this.FIREBASE_APP_ID &&
+        this.FIREBASE_MESSAGING_SENDER_ID &&
+        this.FIREBASE_VAPID_PUBLIC_KEY,
+    );
   },
   get emailConfigured(): boolean {
     return Boolean(this.RESEND_API_KEY);

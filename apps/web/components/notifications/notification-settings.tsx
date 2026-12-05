@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Trash2 } from "lucide-react";
-import { NOTIFICATION_CATEGORIES, type NotificationCategory } from "@catgpt/types";
+import { NOTIFICATION_CATEGORIES, type FirebasePushConfig, type NotificationCategory } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -32,7 +32,7 @@ function Row({ label, hint, checked, onChange, disabled }: { label: string; hint
   );
 }
 
-function ThisDevice({ publicKey }: { publicKey: string | null }) {
+function ThisDevice({ config }: { config: FirebasePushConfig | null }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [support, setSupport] = useState<PushSupport | null>(null);
@@ -64,7 +64,7 @@ function ThisDevice({ publicKey }: { publicKey: string | null }) {
       ? "On iPhone and iPad, first add CatGPT to your Home Screen (Share, then Add to Home Screen), open it from there and turn push on."
       : support === "unsupported"
         ? "This browser does not support push notifications. In-app notifications still work."
-        : !publicKey
+        : !config
           ? "Push notifications are not configured on this server yet."
           : enabled
             ? "This device receives push notifications, even when CatGPT is closed (as far as your system allows it)."
@@ -77,7 +77,7 @@ function ThisDevice({ publicKey }: { publicKey: string | null }) {
         <CardDescription>{support === null ? "Checking this browser…" : message}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
-        {support === "supported" && publicKey && user && (
+        {support === "supported" && config && user && (
           <Button
             size="sm"
             variant={enabled ? "outline" : "default"}
@@ -85,7 +85,7 @@ function ThisDevice({ publicKey }: { publicKey: string | null }) {
             onClick={() =>
               enabled
                 ? run(disablePush, "Push turned off on this device")
-                : run(() => enablePush(user.id, publicKey), "Push turned on for this device")
+                : run(() => enablePush(user.id, config), "Push turned on for this device")
             }
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -119,7 +119,7 @@ export function NotificationSettings() {
 
   return (
     <div className="space-y-4">
-      <ThisDevice publicKey={config.data?.pushPublicKey ?? null} />
+      <ThisDevice config={config.data?.push ?? null} />
 
       <Card>
         <CardHeader>

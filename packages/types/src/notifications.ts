@@ -71,30 +71,36 @@ export const updateNotificationPreferencesSchema = z
   .partial()
   .strict();
 
+/** Public Firebase web settings. None of these is a secret. */
+export interface FirebasePushConfig {
+  apiKey: string;
+  appId: string;
+  messagingSenderId: string;
+  projectId: string;
+  /** Public key of the project's Web Push certificate. */
+  vapidKey: string;
+}
+
 export interface NotificationConfigDto {
-  /** Null when the server has no push keys: push cannot be offered. */
-  pushPublicKey: string | null;
+  /** Null when the server has no Firebase settings: push cannot be offered. */
+  push: FirebasePushConfig | null;
   emailAvailable: boolean;
 }
 
 export interface PushDeviceDto {
   id: string;
   label: string;
-  endpoint: string;
   createdAt: string;
   lastSeenAt: string;
 }
 
-const base64Url = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/);
+/** A Firebase Cloud Messaging registration token. */
+const fcmToken = z.string().regex(/^[A-Za-z0-9_:-]{20,1000}$/, "expected a Firebase registration token");
 
-/** The shape of `PushSubscription.toJSON()`. */
-export const registerPushDeviceSchema = z.object({
-  endpoint: z.string().url().max(1000),
-  keys: z.object({ p256dh: base64Url.min(80).max(100), auth: base64Url.min(20).max(30) }),
-});
+export const registerPushDeviceSchema = z.object({ token: fcmToken });
 export type RegisterPushDeviceRequest = z.infer<typeof registerPushDeviceSchema>;
 
-export const removePushDeviceSchema = z.object({ endpoint: z.string().min(1).max(1000) });
+export const removePushDeviceSchema = z.object({ token: fcmToken });
 
 /** Only same-app paths: a notification can never send someone to another site. */
 export function isAppPath(url: string): boolean {

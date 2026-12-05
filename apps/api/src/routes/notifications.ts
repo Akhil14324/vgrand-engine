@@ -15,6 +15,7 @@ import { HttpError, badRequest, notFound, parseBody, unauthorized } from "../lib
 import { subscribeUserEvents } from "../services/events.js";
 import { sendAnnouncement } from "../services/notifications/announcements.js";
 import { listDevices, registerDevice, removeDevice, removeDeviceById } from "../services/notifications/devices.js";
+import { parseServiceAccount } from "../services/notifications/fcm.js";
 import { getPreferences, savePreferences } from "../services/notifications/preferences.js";
 import {
   clearNotifications,
@@ -25,7 +26,6 @@ import {
   notify,
   unreadCount,
 } from "../services/notifications/service.js";
-import { isAllowedPushEndpoint } from "../services/notifications/webpush.js";
 
 const listQuery = z.object({
   cursor: z.string().max(64).optional(),
@@ -138,7 +138,15 @@ export async function notificationRoutes(app: FastifyInstance) {
   /* ------------------------------ preferences ------------------------------ */
 
   app.get("/notifications/config", auth, async (): Promise<NotificationConfigDto> => ({
-    pushPublicKey: env.pushConfigured ? env.VAPID_PUBLIC_KEY! : null,
+    push: env.pushConfigured
+      ? {
+          apiKey: env.FIREBASE_API_KEY!,
+          appId: env.FIREBASE_APP_ID!,
+          messagingSenderId: env.FIREBASE_MESSAGING_SENDER_ID!,
+          projectId: parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT!)!.projectId,
+          vapidKey: env.FIREBASE_VAPID_PUBLIC_KEY!,
+        }
+      : null,
     emailAvailable: env.emailConfigured,
   }));
 
@@ -155,15 +163,14 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.post("/notifications/devices", auth, async (req, reply) => {
     if (!env.pushConfigured) throw new HttpError(503, "Push notifications are not configured on this server");
     const body = parseBody(registerPushDeviceSchema, req.body);
-    if (!isAllowedPushEndpoint(body.endpoint)) throw badRequest("That is not a supported push service");
     const device = await registerDevice(req.userId, body, req.headers["user-agent"] ?? null);
     return reply.code(201).send({ id: device.id });
   });
 
-  /** Remove this browser's subscription (sign-out, permission revoked). */
+  /** Remove this browser's registration (sign-out, permission revoked). */
   app.delete("/notifications/devices", auth, async (req, reply) => {
-    const { endpoint } = parseBody(removePushDeviceSchema, req.body);
-    await removeDevice(req.userId, endpoint);
+    const { token } = parseBody(removePushDeviceSchema, req.body);
+    await removeDevice(req.userId, token);
     return reply.code(204).send();
   });
 

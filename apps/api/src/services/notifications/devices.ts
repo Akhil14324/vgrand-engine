@@ -6,18 +6,21 @@ import { notify } from "./service.js";
 const MAX_DEVICES_PER_USER = 20;
 
 /**
- * Adds or refreshes a browser's subscription. The endpoint identifies the
+ * Adds or refreshes a browser's FCM registration. The token identifies the
  * browser: if it was registered to another account, that registration (and any
  * push still queued for it) is dropped first.
+ *
+ * The token is kept in the `endpoint` column. `p256dh` and `auth` belonged to
+ * the retired direct Web Push and are left empty.
  */
 export async function registerDevice(userId: string, body: RegisterPushDeviceRequest, userAgent: string | null) {
-  const data = { p256dh: body.keys.p256dh, auth: body.keys.auth, userAgent: userAgent?.slice(0, 300) ?? null };
-  await prisma.pushDevice.deleteMany({ where: { endpoint: body.endpoint, userId: { not: userId } } });
-  const existing = await prisma.pushDevice.findUnique({ where: { endpoint: body.endpoint }, select: { id: true } });
+  const data = { p256dh: "", auth: "", userAgent: userAgent?.slice(0, 300) ?? null };
+  await prisma.pushDevice.deleteMany({ where: { endpoint: body.token, userId: { not: userId } } });
+  const existing = await prisma.pushDevice.findUnique({ where: { endpoint: body.token }, select: { id: true } });
   const others = existing ? 0 : await prisma.pushDevice.count({ where: { userId } });
   const device = await prisma.pushDevice.upsert({
-    where: { endpoint: body.endpoint },
-    create: { userId, endpoint: body.endpoint, ...data },
+    where: { endpoint: body.token },
+    create: { userId, endpoint: body.token, ...data },
     update: { userId, ...data, lastSeenAt: new Date() },
   });
 
@@ -46,8 +49,8 @@ export async function registerDevice(userId: string, body: RegisterPushDeviceReq
   return device;
 }
 
-export async function removeDevice(userId: string, endpoint: string): Promise<boolean> {
-  const res = await prisma.pushDevice.deleteMany({ where: { userId, endpoint } });
+export async function removeDevice(userId: string, token: string): Promise<boolean> {
+  const res = await prisma.pushDevice.deleteMany({ where: { userId, endpoint: token } });
   return res.count > 0;
 }
 
@@ -57,11 +60,11 @@ export async function removeDeviceById(userId: string, id: string): Promise<bool
 }
 
 export async function listDevices(userId: string): Promise<PushDeviceDto[]> {
-  const rows = await prisma.pushDevice.findMany({ where: { userId }, orderBy: { lastSeenAt: "desc" } });
+  // p256dh "" = registered with Firebase; older rows can no longer receive anything.
+  const rows = await prisma.pushDevice.findMany({ where: { userId, p256dh: "" }, orderBy: { lastSeenAt: "desc" } });
   return rows.map((d) => ({
     id: d.id,
     label: deviceLabel(d.userAgent),
-    endpoint: d.endpoint,
     createdAt: d.createdAt.toISOString(),
     lastSeenAt: d.lastSeenAt.toISOString(),
   }));
