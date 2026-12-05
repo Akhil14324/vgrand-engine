@@ -3,7 +3,7 @@
  * - Page navigations go network-first and fall back to a friendly offline page.
  * - The API and anything cross-origin (Supabase, Railway) is NEVER touched or
  *   cached, so chats, tokens and user data never end up in a cache. */
-const VERSION = "v3";
+const VERSION = "v4";
 const STATIC_CACHE = `catgpt-static-${VERSION}`;
 const PAGE_CACHE = `catgpt-pages-${VERSION}`;
 const OFFLINE_URL = "/offline.html";
@@ -32,7 +32,7 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-/* ---- Push notifications ---- */
+/* ---- Push notifications (Firebase Cloud Messaging, data-only messages) ---- */
 
 // Safari and iOS revoke a subscription whose pushes show nothing.
 const mustAlwaysShow = () => /^((?!chrome|chromium|android|firefox|edg).)*safari|iphone|ipad/i.test(self.navigator.userAgent);
@@ -40,7 +40,8 @@ const mustAlwaysShow = () => /^((?!chrome|chromium|android|firefox|edg).)*safari
 self.addEventListener("push", (event) => {
   let data = {};
   try {
-    data = event.data ? event.data.json() : {};
+    // FCM wraps our fields in "data"; every value arrives as a string.
+    data = (event.data && event.data.json().data) || {};
   } catch {
     // show a generic notification below
   }
@@ -55,8 +56,8 @@ self.addEventListener("push", (event) => {
         badge: "/icons/icon-192.png",
         // Re-delivery of the same notification replaces it instead of stacking.
         tag: data.id || "catgpt",
-        timestamp: data.timestamp,
-        silent: Boolean(data.silent),
+        timestamp: Number(data.timestamp) || Date.now(),
+        silent: data.silent === "true",
         data: { id: data.id, url: data.url || "/notifications" },
       });
     })(),
@@ -98,16 +99,13 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// The push service rotated this browser's token: subscribe again and let the app
-// send the new one to the API (immediately if open, otherwise on next launch).
+// The browser dropped or rotated its subscription: only the app can ask Firebase
+// for the new token (immediately if open, otherwise on next launch).
 self.addEventListener("pushsubscriptionchange", (event) => {
   event.waitUntil(
-    (async () => {
-      const options = event.oldSubscription && event.oldSubscription.options;
-      if (options) await self.registration.pushManager.subscribe(options).catch(() => {});
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const w of windows) w.postMessage({ type: "catgpt:resync" });
-    })(),
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windows) => windows.forEach((w) => w.postMessage({ type: "catgpt:resync" }))),
   );
 });
 

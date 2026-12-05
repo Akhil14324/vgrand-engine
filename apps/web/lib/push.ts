@@ -1,14 +1,17 @@
 /**
- * This browser's Web Push subscription. The server only ever learns the
- * subscription (endpoint + public keys); the private VAPID key stays on the API.
+ * This browser's Firebase Cloud Messaging registration. The server only learns
+ * the registration token; the service account stays on the API. Our own
+ * service worker (public/sw.js) shows the messages.
  */
+import type { FirebasePushConfig } from "@catgpt/types";
 import { apiFetch } from "./api";
 
 const STORE = "catgpt-push";
 
 interface Stored {
   userId: string;
-  endpoint: string;
+  /** Missing on a browser that last registered with the retired direct Web Push. */
+  token?: string;
 }
 
 function read(): Stored | null {
@@ -61,35 +64,44 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return (await reg?.pushManager.getSubscription()) ?? null;
 }
 
-async function subscribe(publicKey: string): Promise<PushSubscription> {
+/** Asks Firebase for this browser's token. Loaded on demand: most visits never need the SDK. */
+async function fetchToken(config: FirebasePushConfig): Promise<string> {
+  const [{ initializeApp, getApps }, { getMessaging, getToken, isSupported }] = await Promise.all([
+    import("firebase/app"),
+    import("firebase/messaging"),
+  ]);
+  if (!(await isSupported())) throw new Error("This browser does not support push notifications.");
   await navigator.serviceWorker.register("/sw.js");
   const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  if (sub && !sameKey(sub, publicKey)) {
-    await sub.unsubscribe();
-    sub = null;
-  }
-  return sub ?? reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(publicKey) });
+  // A subscription made with another key (including the old Web Push one) cannot be reused.
+  const sub = await reg.pushManager.getSubscription();
+  if (sub && !sameKey(sub, config.vapidKey)) await sub.unsubscribe();
+  const { vapidKey, ...options } = config;
+  const app = getApps()[0] ?? initializeApp(options);
+  const token = await getToken(getMessaging(app), { vapidKey, serviceWorkerRegistration: reg });
+  if (!token) throw new Error("Firebase did not return a registration for this browser.");
+  return token;
 }
 
-async function register(userId: string, sub: PushSubscription) {
+async function register(userId: string, config: FirebasePushConfig) {
+  const token = await fetchToken(config);
   const previous = read();
-  await apiFetch("/notifications/devices", { method: "POST", json: sub.toJSON() });
-  if (previous && previous.userId === userId && previous.endpoint !== sub.endpoint) {
-    await apiFetch("/notifications/devices", { method: "DELETE", json: { endpoint: previous.endpoint } }).catch(() => {});
+  await apiFetch("/notifications/devices", { method: "POST", json: { token } });
+  if (previous?.token && previous.userId === userId && previous.token !== token) {
+    await apiFetch("/notifications/devices", { method: "DELETE", json: { token: previous.token } }).catch(() => {});
   }
-  write({ userId, endpoint: sub.endpoint });
+  write({ userId, token });
 }
 
 /** Whether this browser is receiving push for this account. */
 export async function isPushEnabled(userId: string): Promise<boolean> {
   const sub = await currentSubscription();
   const stored = read();
-  return Boolean(sub && stored?.userId === userId && Notification.permission === "granted");
+  return Boolean(sub && stored?.token && stored.userId === userId && Notification.permission === "granted");
 }
 
 /** Call straight from a click: browsers only show the permission prompt during a user gesture. */
-export async function enablePush(userId: string, publicKey: string): Promise<void> {
+export async function enablePush(userId: string, config: FirebasePushConfig): Promise<void> {
   if (pushSupport() !== "supported") throw new Error("This browser does not support push notifications.");
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
@@ -99,18 +111,18 @@ export async function enablePush(userId: string, publicKey: string): Promise<voi
         : "Permission was not granted.",
     );
   }
-  await register(userId, await subscribe(publicKey));
+  await register(userId, config);
 }
 
 /** Remove this browser from the account (needs a valid session). */
 export async function disablePush(): Promise<void> {
   const sub = await currentSubscription();
-  const endpoint = sub?.endpoint ?? read()?.endpoint;
+  const token = read()?.token;
   try {
-    if (endpoint) await apiFetch("/notifications/devices", { method: "DELETE", json: { endpoint } });
+    if (token) await apiFetch("/notifications/devices", { method: "DELETE", json: { token } });
   } finally {
     // Even if the API call failed, an unsubscribed browser receives nothing
-    // and the server drops the dead endpoint on its next send.
+    // and the server drops the dead token on its next send.
     write(null);
     await sub?.unsubscribe();
   }
@@ -126,11 +138,11 @@ export async function dropLocalPush(): Promise<void> {
  * Run on app start: keeps the server's copy of this browser's token current,
  * and cleans up after a revoked permission or an account change.
  */
-export async function syncPush(userId: string, publicKey: string): Promise<void> {
+export async function syncPush(userId: string, config: FirebasePushConfig): Promise<void> {
   if (pushSupport() !== "supported") return;
   const stored = read();
   if (!stored) return;
   if (stored.userId !== userId) return void (await dropLocalPush());
   if (Notification.permission !== "granted") return void (await disablePush());
-  await register(userId, await subscribe(publicKey));
+  await register(userId, config);
 }

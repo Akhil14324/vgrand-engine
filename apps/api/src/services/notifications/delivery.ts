@@ -6,24 +6,15 @@
 import { prisma } from "@catgpt/db";
 import { env } from "../../env.js";
 import { mapConcurrent } from "../../lib/concurrency.js";
+import { parseServiceAccount, sendFcm, type PushResult } from "./fcm.js";
 import { retryDelayMs } from "./logic.js";
 import { getPreferences } from "./preferences.js";
-import { sendWebPush, type PushResult } from "./webpush.js";
 
 const LOCK_MS = 60_000;
 const SWEEP_MS = 15_000;
 const SWEEP_BATCH = 100;
 
-export const vapidKeys = () =>
-  env.pushConfigured
-    ? {
-        publicKey: env.VAPID_PUBLIC_KEY!,
-        privateKey: env.VAPID_PRIVATE_KEY!,
-        subject:
-          env.VAPID_SUBJECT ??
-          (env.WEB_ORIGIN.startsWith("https://") ? env.WEB_ORIGIN : "mailto:admin@localhost.localdomain"),
-      }
-    : null;
+const serviceAccount = () => (env.pushConfigured ? parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT!) : null);
 
 async function claim(id: string): Promise<boolean> {
   const now = new Date();
@@ -92,13 +83,19 @@ export async function runDelivery(id: string): Promise<void> {
 
   let result: PushResult;
   if (row.channel === "push") {
-    const keys = vapidKeys();
+    const account = serviceAccount();
     if (!prefs.push) return void (await settle(id, "skipped", "push turned off"));
-    if (!keys) return void (await settle(id, "skipped", "push is not configured"));
+    if (!account) return void (await settle(id, "skipped", "push is not configured"));
     // Never deliver to a browser that now belongs to someone else.
     if (!row.device || row.device.userId !== n.userId) return void (await settle(id, "skipped", "device removed"));
-    result = await sendWebPush(
-      row.device,
+    // A subscription from the retired direct Web Push: it has no FCM token.
+    if (row.device.p256dh) {
+      await prisma.pushDevice.deleteMany({ where: { id: row.device.id } });
+      return void (await settle(id, "skipped", "browser has to register with Firebase again"));
+    }
+    result = await sendFcm(
+      account,
+      row.device.endpoint,
       {
         id: n.id,
         title: n.title,
@@ -108,8 +105,7 @@ export async function runDelivery(id: string): Promise<void> {
         silent: !prefs.sound,
         timestamp: n.createdAt.getTime(),
       },
-      keys,
-      { urgency: n.category === "security" || n.category === "messages" ? "high" : "normal" },
+      { urgency: n.category === "security" || n.category === "messages" ? "high" : "normal", label: n.category },
     );
     if (result.outcome === "gone") {
       await prisma.pushDevice.deleteMany({ where: { id: row.device.id } });
