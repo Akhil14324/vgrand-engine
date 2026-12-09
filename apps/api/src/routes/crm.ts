@@ -12,11 +12,13 @@ import {
 } from "@catgpt/types";
 import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
+import { XLSX_MIME } from "../lib/xlsx.js";
 import {
   addNote,
   createLead,
   deleteLead,
   exportLeads,
+  exportLeadsXlsx,
   getLead,
   importLeads,
   listInstagramRoutes,
@@ -83,6 +85,15 @@ export async function crmRoutes(app: FastifyInstance) {
     const csv = await exportLeads(req.userId, parseBody(brandQuery, req.query).brandId);
     // The BOM makes Excel read Telugu and Hindi names correctly.
     return reply.type("text/csv; charset=utf-8").header("Content-Disposition", 'attachment; filename="leads.csv"').send(`\uFEFF${csv}`);
+  });
+
+  /** The same leads as a real Excel file, with a notes sheet. */
+  app.get("/crm/export.xlsx", async (req, reply) => {
+    const { file, fileName } = await exportLeadsXlsx(req.userId, parseBody(brandQuery, req.query).brandId);
+    return reply
+      .type(XLSX_MIME)
+      .header("Content-Disposition", `attachment; filename="leads.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+      .send(file);
   });
 
   app.get("/crm/instagram", async (req) => ({ items: await listInstagramRoutes(req.userId, parseBody(brandQuery, req.query).brandId) }));

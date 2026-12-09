@@ -90,6 +90,19 @@ export const useExportLeads = () =>
     },
   });
 
+/** Every lead of the brand as a real Excel (.xlsx) file, with a notes sheet. */
+export const useExportLeadsXlsx = () =>
+  useMutation({
+    mutationFn: async ({ brandId, brandName }: { brandId: string; brandName: string }) => {
+      const url = URL.createObjectURL(await apiFetchBlob(`/crm/export.xlsx?brandId=${encodeURIComponent(brandId)}`));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `leads-${brandName.replace(/[\\/:*?"<>|]+/g, " ").trim() || "brand"}-${localDay()}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    },
+  });
+
 export const useCrmInstagram = (brandId: string) =>
   useQuery({
     queryKey: [KEY, "instagram", brandId],

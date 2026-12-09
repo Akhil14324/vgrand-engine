@@ -25,6 +25,8 @@ import { ownedIgAccount } from "../ig-automation/service.js";
 import { normalizePhone } from "../whatsapp/logic.js";
 import { adoptWhatsappChats, backfillInstagramLeads, writeBackToWhatsapp } from "./capture.js";
 import { CLOSED_STAGES, cleanFields, editFields, mergeLeads, stageLabel } from "./logic.js";
+import { buildXlsx } from "../../lib/xlsx.js";
+import { crmWorkbook, excelFileName } from "./excel.js";
 
 export const PAGE_SIZE = 100;
 
@@ -384,6 +386,28 @@ export async function exportLeads(userId: string, brandId: string): Promise<stri
       return [d.name ?? "", d.phone ?? "", d.instagram ?? "", d.source, stageLabel(d.stage), d.ownerName ?? "", d.followUpOn ?? "", ...CRM_FIELDS.map((k) => d.fields[k] ?? ""), d.createdAt.slice(0, 10)];
     }),
   ]);
+}
+
+/**
+ * Every lead of the brand as an Excel file: a "Leads" sheet (all details and the latest notes)
+ * and a "Notes & history" sheet. Same access as the CSV export: brand or workspace owner.
+ */
+export async function exportLeadsXlsx(userId: string, brandId: string): Promise<{ file: Buffer; fileName: string }> {
+  const brand = await crmBrand(userId, brandId, { manage: true });
+  const [rows, people, activities] = await Promise.all([
+    prisma.crmLead.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
+    members(brand),
+    prisma.crmActivity.findMany({ where: { lead: { brandId } }, orderBy: { createdAt: "asc" }, take: 50_000 }),
+  ]);
+  // Notes may be by people who have since left the workspace: name them too.
+  const writerIds = [...new Set(activities.map((a) => a.userId).filter((v): v is string => !!v))];
+  const writers = new Map((await prisma.user.findMany({ where: { id: { in: writerIds } }, select: { id: true, name: true, email: true } })).map((u) => [u.id, u.name || u.email.split("@")[0]!]));
+  const sheets = crmWorkbook(
+    brand.name,
+    rows.map((l) => toLeadDto(l, people)),
+    activities.map((a) => ({ leadId: a.leadId, kind: a.kind, text: a.text, by: a.userId ? (writers.get(a.userId) ?? "Former member") : null, createdAt: a.createdAt })),
+  );
+  return { file: buildXlsx(sheets), fileName: excelFileName(brand.name) };
 }
 
 /* -------------------------------- instagram -------------------------------- */

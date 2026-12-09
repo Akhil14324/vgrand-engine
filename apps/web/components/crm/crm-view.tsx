@@ -4,7 +4,7 @@ import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Download, Instagram, Plus, Upload } from "lucide-react";
+import { ArrowLeft, Download, FileSpreadsheet, Instagram, LayoutList, Plus, Table2, Upload } from "lucide-react";
 import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
@@ -13,16 +13,26 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toaster";
-import { localDay, useCrmLeads, useExportLeads, type CrmFilters } from "@/lib/crm-hooks";
+import { localDay, useCrmLeads, useExportLeads, useExportLeadsXlsx, type CrmFilters } from "@/lib/crm-hooks";
 import { useBrands } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { LeadDetail } from "./lead-detail";
+import { LeadTable } from "./lead-table";
 import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
 import { SiteVisits } from "./site-visits";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
 const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", page: 1 };
 const PAGE_SIZE = 100;
+const VIEW_KEY = "crm-view";
+type View = "list" | "table";
+const savedView = (): View => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "list";
+  } catch {
+    return "list";
+  }
+};
 
 export function CrmView() {
   return (
@@ -76,6 +86,16 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
   const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const exporter = useExportLeads();
+  const excel = useExportLeadsXlsx();
+  const [view, setViewState] = useState<View>(savedView);
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* private mode: the choice just isn't remembered */
+    }
+  };
   const set = (p: Partial<CrmFilters>) => setF({ ...f, page: 1, ...p });
   const data = leads.data;
 
@@ -95,12 +115,28 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
         {chip("Overdue", data.counts.overdue, "overdue", true)}
         {chip("Today", data.counts.today, "today")}
         <div className="ml-auto flex flex-wrap gap-2">
+          <div className="flex overflow-hidden rounded-md border" role="group" aria-label="View">
+            <Button size="sm" variant={view === "list" ? "default" : "ghost"} className="rounded-none" aria-pressed={view === "list"} onClick={() => setView("list")}>
+              <LayoutList className="size-4" /> List
+            </Button>
+            <Button size="sm" variant={view === "table" ? "default" : "ghost"} className="rounded-none" aria-pressed={view === "table"} onClick={() => setView("table")}>
+              <Table2 className="size-4" /> Table
+            </Button>
+          </div>
           <Button size="sm" onClick={() => setPanel(panel === "add" ? null : "add")}><Plus className="size-4" /> Add lead</Button>
           {data.canManage && (
             <>
               <Button size="sm" variant="outline" onClick={() => setPanel(panel === "import" ? null : "import")}><Upload className="size-4" /> Import</Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={excel.isPending}
+                onClick={() => excel.mutate({ brandId, brandName }, { onError: (e) => toast.error(errText(e, "Excel download failed")) })}
+              >
+                <FileSpreadsheet className="size-4" /> {excel.isPending ? "Preparing…" : "Download Excel"}
+              </Button>
               <Button size="sm" variant="outline" disabled={exporter.isPending} onClick={() => exporter.mutate(brandId, { onError: (e) => toast.error(errText(e, "Export failed")) })}>
-                <Download className="size-4" /> Export
+                <Download className="size-4" /> CSV
               </Button>
               <Button size="sm" variant="outline" onClick={() => setPanel(panel === "instagram" ? null : "instagram")}><Instagram className="size-4" /> Instagram</Button>
             </>
@@ -114,6 +150,47 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
       {panel === "import" && <ImportLeadsCard brandId={brandId} onClose={() => setPanel(null)} />}
       {panel === "instagram" && <InstagramCard brandId={brandId} brandName={brandName} onClose={() => setPanel(null)} />}
 
+      {view === "table" ? (
+        <div className="space-y-3">
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b p-2">
+              <Input className="max-w-xs flex-1" placeholder="Search name, number or @username" value={f.q} onChange={(e) => set({ q: e.target.value })} />
+              <Select className="w-auto" value={f.stage} onChange={(e) => set({ stage: e.target.value })} aria-label="Stage">
+                <option value="">All stages</option>
+                {CRM_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]} ({data.counts.byStage[s] ?? 0})</option>)}
+              </Select>
+              <Select className="w-auto" value={f.source} onChange={(e) => set({ source: e.target.value })} aria-label="Source">
+                <option value="">All sources</option>
+                {CRM_SOURCES.map((s) => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
+              </Select>
+              <Select className="w-auto" value={f.owner} onChange={(e) => set({ owner: e.target.value })} aria-label="Owner">
+                <option value="">Any owner</option>
+                <option value="none">Unassigned</option>
+                {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </Select>
+              <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads · click a column to sort, a row to open</span>
+            </div>
+            {data.items.length ? (
+              <LeadTable leads={data.items} selected={sel} onSelect={setSel} />
+            ) : (
+              <p className="p-4 text-sm text-muted-foreground">{data.counts.all ? "No leads match these filters." : "No leads yet."}</p>
+            )}
+            {pages > 1 && (
+              <div className="flex items-center justify-between border-t p-2 text-xs">
+                <Button size="sm" variant="ghost" disabled={f.page <= 1} onClick={() => setF({ ...f, page: f.page - 1 })}>Previous</Button>
+                Page {f.page} of {pages}
+                <Button size="sm" variant="ghost" disabled={f.page >= pages} onClick={() => setF({ ...f, page: f.page + 1 })}>Next</Button>
+              </div>
+            )}
+          </Card>
+          {sel && (
+            <div className="space-y-2">
+              <Button size="sm" variant="ghost" onClick={() => setSel(null)}><ArrowLeft className="size-4" /> Close lead</Button>
+              <LeadDetail key={sel} id={sel} members={data.members} canManage={data.canManage} onGone={() => setSel(null)} />
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="grid gap-3 lg:grid-cols-[360px_1fr]">
         <Card className={cn("flex max-h-[75vh] flex-col overflow-hidden", sel && "hidden lg:flex")}>
           <div className="space-y-2 border-b p-2">
@@ -161,6 +238,7 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }
