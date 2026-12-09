@@ -21,12 +21,26 @@ const KIND: Record<string, string> = {
   note: "Note", call: "Call", created: "Created", stage: "Stage", owner: "Owner", followup: "Follow-up",
   instagram: "Instagram", merge: "Merged",
 };
-const FIELD_HEADER: Record<string, string> = { budget: "Budget", bhk: "BHK", location: "Preferred location", timeline: "Timeline", purpose: "Purpose" };
 
 const day = (iso: string) => iso.slice(0, 10);
 const stamp = (d: Date) => d.toISOString().slice(0, 16).replace("T", " ");
 const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const nameOf = (l: CrmLeadDto) => l.name || (l.instagram ? `@${l.instagram}` : "");
+/** Name, plus the Instagram handle under it when the lead has both (saves a column). */
+const nameCell = (l: CrmLeadDto) => (l.name && l.instagram ? [l.name, `@${l.instagram}`].join("\n") : nameOf(l));
+/** "WhatsApp (reel42)" */
+const sourceCell = (l: CrmLeadDto) => `${SOURCE[l.source] ?? l.source}${l.sourceCode ? ` (${l.sourceCode.startsWith("ad:") ? "ad" : l.sourceCode})` : ""}`;
+
+/** Budget, BHK, location, timeline, purpose in one cell: "3 BHK · 70L · Koppolu · 3 months · Own use". */
+export function requirementCell(fields: Partial<Record<string, string>>): string {
+  return CRM_FIELDS.map((k) => {
+    const v = fields[k]?.trim();
+    if (!v) return "";
+    return k === "bhk" && /^\d+(\.\d+)?$/.test(v) ? `${v} BHK` : v;
+  })
+    .filter(Boolean)
+    .join(" · ");
+}
 const phoneOf = (l: CrmLeadDto) => (l.phone ? `+${l.phone}` : "");
 
 /** How many of a lead's latest notes / calls go into its row on the Leads sheet. */
@@ -42,20 +56,22 @@ export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: 
 
   const leadsSheet: XlsxSheet = {
     name: "Leads",
+    // ~150 characters at 85% is about 1030 px: fits a laptop at 125% Windows scaling too
+    zoom: 85,
+    // Kept to about 150 characters wide so the sheet fits one laptop screen without scrolling
+    // sideways; long text wraps inside its cell instead.
     columns: [
-      { header: "Name", width: 22 },
-      { header: "Phone", width: 16 },
-      { header: "Instagram", width: 16 },
-      { header: "Source", width: 12 },
-      { header: "Source code", width: 14 },
-      { header: "Stage", width: 12 },
-      { header: "Score", width: 8 },
-      { header: "Owner", width: 16 },
-      { header: "Follow-up", width: 12 },
-      ...CRM_FIELDS.map((k) => ({ header: FIELD_HEADER[k] ?? title(k), width: k === "location" ? 20 : 12 })),
-      { header: "Added", width: 12 },
-      { header: "Last activity", width: 16 },
-      { header: "Latest notes", width: 60, wrap: true },
+      { header: "Name", width: 18, wrap: true },
+      { header: "Phone", width: 15 },
+      { header: "Source", width: 14, wrap: true },
+      { header: "Stage", width: 10 },
+      { header: "Score", width: 6 },
+      { header: "Owner", width: 12, wrap: true },
+      { header: "Follow-up", width: 11 },
+      { header: "Requirement", width: 26, wrap: true },
+      { header: "Added", width: 11 },
+      { header: "Last activity", width: 11 },
+      { header: "Latest notes", width: 34, wrap: true },
     ],
     rows: leads.map((l) => {
       const notes = (byLead.get(l.id) ?? [])
@@ -65,18 +81,16 @@ export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: 
         .map((a) => `${day(a.createdAt.toISOString())} ${a.kind === "call" ? "Call: " : ""}${a.text}`)
         .join("\n");
       return [
-        nameOf(l),
+        nameCell(l),
         phoneOf(l),
-        l.instagram ? `@${l.instagram}` : "",
-        SOURCE[l.source] ?? l.source,
-        l.sourceCode ?? "",
+        sourceCell(l),
         title(stageLabel(l.stage)),
         l.score ?? null,
         l.ownerName ?? "",
         l.followUpOn ?? "",
-        ...CRM_FIELDS.map((k) => l.fields[k] ?? ""),
+        requirementCell(l.fields),
         day(l.createdAt),
-        stamp(new Date(l.lastActivityAt)),
+        day(l.lastActivityAt),
         notes,
       ];
     }),
@@ -86,12 +100,12 @@ export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: 
   const historySheet: XlsxSheet = {
     name: "Notes & history",
     columns: [
-      { header: "Lead", width: 22 },
-      { header: "Phone", width: 16 },
+      { header: "Lead", width: 18, wrap: true },
+      { header: "Phone", width: 15 },
       { header: "When", width: 16 },
-      { header: "Type", width: 11 },
-      { header: "By", width: 16 },
-      { header: "Text", width: 70, wrap: true },
+      { header: "Type", width: 10 },
+      { header: "By", width: 13 },
+      { header: "Text", width: 60, wrap: true },
     ],
     rows: activities
       .filter((a) => leadById.has(a.leadId))

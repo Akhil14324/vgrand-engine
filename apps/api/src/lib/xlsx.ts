@@ -1,7 +1,7 @@
 /**
  * Minimal Excel (.xlsx) writer, no dependencies: an .xlsx file is a ZIP of a few XML parts.
  * Supports several sheets, a bold frozen header row with filters, column widths, wrapped
- * text and numbers. Text is stored as inline strings, so a cell such as "=1+1" stays text
+ * text, numbers, and printing landscape fitted to one page wide. Text is stored as inline strings, so a cell such as "=1+1" stays text
  * and is never run as a formula.
  */
 
@@ -20,6 +20,8 @@ export interface XlsxSheet {
   name: string;
   columns: XlsxColumn[];
   rows: XlsxCell[][];
+  /** zoom the sheet opens at, 10-400 (default 100) */
+  zoom?: number;
 }
 
 /* --------------------------------- XML ---------------------------------- */
@@ -57,17 +59,22 @@ function sheetXml(sheet: XlsxSheet): string {
   const last = columnLetter(Math.max(cols.length, 1) - 1);
   const header = `<row r="1">${cols.map((c, i) => cellXml(c.header, `${columnLetter(i)}1`, 1)).join("")}</row>`;
   const body = sheet.rows
-    .map((row, r) => `<row r="${r + 2}">${cols.map((c, i) => cellXml(row[i], `${columnLetter(i)}${r + 2}`, c.wrap ? 2 : 0)).join("")}</row>`)
+    // every body cell is top-aligned, so a row reads straight across when one cell wraps
+    .map((row, r) => `<row r="${r + 2}">${cols.map((c, i) => cellXml(row[i], `${columnLetter(i)}${r + 2}`, c.wrap ? 2 : 3)).join("")}</row>`)
     .join("");
   const widths = cols.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width ?? 14}" customWidth="1"/>`).join("");
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+    // print: fit all columns on one page width
+    `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>` +
+    `<sheetViews><sheetView workbookViewId="0"${sheet.zoom && sheet.zoom !== 100 ? ` zoomScale="${Math.min(400, Math.max(10, Math.round(sheet.zoom)))}"` : ""}><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
     `<sheetFormatPr defaultRowHeight="15"/>` +
     (widths ? `<cols>${widths}</cols>` : "") +
     `<sheetData>${header}${body}</sheetData>` +
     (cols.length ? `<autoFilter ref="A1:${last}${sheet.rows.length + 1}"/>` : "") +
+    `<pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>` +
+    `<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>` +
     `</worksheet>`
   );
 }
@@ -80,10 +87,11 @@ const STYLES =
   `<fill><patternFill patternType="solid"><fgColor rgb="FF14301C"/><bgColor indexed="64"/></patternFill></fill></fills>` +
   `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
   `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-  `<cellXfs count="3">` +
+  `<cellXfs count="4">` +
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
   `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>` +
+  `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>` +
   `</cellXfs>` +
   `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
   `</styleSheet>`;

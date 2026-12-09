@@ -1,6 +1,6 @@
 import type { CrmLeadDto } from "@catgpt/types";
 import { describe, expect, it } from "vitest";
-import { NOTES_IN_ROW, crmWorkbook, excelFileName, type ExcelActivity } from "./excel.js";
+import { NOTES_IN_ROW, crmWorkbook, excelFileName, requirementCell, type ExcelActivity } from "./excel.js";
 
 const lead = (over: Partial<CrmLeadDto> = {}): CrmLeadDto => ({
   id: "L1",
@@ -33,13 +33,34 @@ describe("CRM Excel layout", () => {
     expect(leads!.name).toBe("Leads - V Grand Infra");
     expect(row).toMatchObject({
       Name: "Ramesh", Phone: "+919876543210", Source: "WhatsApp", Stage: "Site visit", Score: 82, Owner: "Ravi",
-      "Follow-up": "2026-12-12", Budget: "70L", BHK: "3", Added: "2026-12-01", "Last activity": "2026-12-08 11:30",
+      "Follow-up": "2026-12-12", Requirement: "70L · 3 BHK", Added: "2026-12-01", "Last activity": "2026-12-08",
     });
+  });
+
+  it("fits one screen: about 150 characters wide, long text wraps", () => {
+    const [leads, history] = crmWorkbook("B", [lead()], []);
+    const width = (cols: { width?: number }[]) => cols.reduce((n, c) => n + (c.width ?? 14), 0);
+    expect(width(leads!.columns)).toBeLessThanOrEqual(170);
+    expect(width(history!.columns)).toBeLessThanOrEqual(170);
+    expect(leads!.columns.find((c) => c.header === "Latest notes")?.wrap).toBe(true);
+  });
+
+  it("joins the requirement fields into one cell", () => {
+    expect(requirementCell({ budget: "70L", bhk: "3", location: "Koppolu", timeline: "3 months", purpose: "Own use" })).toBe("70L · 3 BHK · Koppolu · 3 months · Own use");
+    expect(requirementCell({ bhk: "3 BHK villa" })).toBe("3 BHK villa");
+    expect(requirementCell({})).toBe("");
+  });
+
+  it("shows the source code next to the source", () => {
+    const [leads] = crmWorkbook("B", [lead({ sourceCode: "reel42" }), lead({ id: "L2", sourceCode: "ad:12345" })], []);
+    expect(leads!.rows.map((r) => r[2])).toEqual(["WhatsApp (reel42)", "WhatsApp (ad)"]);
   });
 
   it("shows an Instagram lead's username when it has no name", () => {
     const [leads] = crmWorkbook("B", [lead({ name: null, phone: null, instagram: "ravi.k", source: "instagram" })], []);
-    expect(leads!.rows[0]!.slice(0, 4)).toEqual(["@ravi.k", "", "@ravi.k", "Instagram"]);
+    expect(leads!.rows[0]!.slice(0, 3)).toEqual(["@ravi.k", "", "Instagram"]);
+    const [both] = crmWorkbook("B", [lead({ instagram: "ramesh.k" })], []);
+    expect(both!.rows[0]![0]).toBe(["Ramesh", "@ramesh.k"].join("\n"));
   });
 
   it("adds the latest notes and calls (newest first) to the row, not automatic changes", () => {

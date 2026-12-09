@@ -40,10 +40,11 @@ describe("xlsx writer", () => {
       "xl/worksheets/sheet1.xml",
     ]);
     const sheet = parts.get("xl/worksheets/sheet1.xml")!;
-    expect(sheet).toContain('<c r="A2" t="inlineStr"><is><t xml:space="preserve">Ramesh</t></is></c>');
-    expect(sheet).toContain('<c r="B2"><v>82</v></c>'); // numbers stay numbers
+    expect(sheet).toContain('<c r="A2" s="3" t="inlineStr"><is><t xml:space="preserve">Ramesh</t></is></c>');
+    expect(sheet).toContain('<c r="B2" s="3"><v>82</v></c>'); // numbers stay numbers
     expect(sheet).toContain('<autoFilter ref="A1:B2"/>');
     expect(sheet).toContain('state="frozen"');
+    expect(sheet).toContain('<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>');
   });
 
   it("keeps Telugu text, escapes XML and never turns text into a formula", () => {
@@ -57,6 +58,13 @@ describe("xlsx writer", () => {
     const parts = unzip(buildXlsx([{ name: "Leads: V/Grand*", columns: [{ header: "A" }], rows: [[`a${String.fromCharCode(1)}b`]] }]));
     expect(parts.get("xl/worksheets/sheet1.xml")).toContain(">ab<");
     expect(parts.get("xl/workbook.xml")).toContain('name="Leads  V Grand"');
+  });
+
+  it("opens at the zoom asked for", () => {
+    const zoomed = unzip(buildXlsx([{ name: "z", columns: [{ header: "A" }], rows: [], zoom: 85 }])).get("xl/worksheets/sheet1.xml")!;
+    expect(zoomed).toContain('<sheetView workbookViewId="0" zoomScale="85">');
+    const plain = unzip(buildXlsx([{ name: "p", columns: [{ header: "A" }], rows: [] }])).get("xl/worksheets/sheet1.xml")!;
+    expect(plain).not.toContain("zoomScale");
   });
 
   it("writes several sheets", () => {
