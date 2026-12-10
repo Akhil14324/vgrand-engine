@@ -29,6 +29,94 @@ const name = z.string().trim().max(120);
 const phone = z.string().trim().max(30);
 const fields = z.record(z.enum(CRM_FIELDS), z.string().trim().max(200));
 
+/* ------------------------------ table columns ------------------------------ */
+
+/** Column kinds a person can add. The built-in columns use these too, to pick their cell editor. */
+export const CRM_COLUMN_TYPES = ["text", "number", "date", "select"] as const;
+export type CrmColumnType = (typeof CRM_COLUMN_TYPES)[number];
+
+export const CRM_CUSTOM_PREFIX = "c_";
+export const CRM_MAX_CUSTOM_COLUMNS = 20;
+export const CRM_MIN_COLUMN_WIDTH = 60;
+export const CRM_MAX_COLUMN_WIDTH = 600;
+
+export const crmColumnSchema = z.object({
+  /** a built-in key, or "c_<id>" for a column the team added */
+  key: z.string().regex(/^[A-Za-z0-9_]{1,40}$/),
+  label: z.string().trim().min(1, "A column needs a name").max(40),
+  width: z.number().int().min(CRM_MIN_COLUMN_WIDTH).max(CRM_MAX_COLUMN_WIDTH),
+  hidden: z.boolean().default(false),
+  type: z.enum(CRM_COLUMN_TYPES).default("text"),
+  /** choices of a "select" column */
+  options: z.array(z.string().trim().min(1).max(60)).max(30).default([]),
+});
+export type CrmColumn = z.infer<typeof crmColumnSchema>;
+
+export const crmSheetSchema = z.object({ brandId: z.string().min(1), columns: z.array(crmColumnSchema).max(40) });
+export type CrmSheetInput = z.infer<typeof crmSheetSchema>;
+
+const column = (key: string, label: string, width: number, type: CrmColumnType = "text"): CrmColumn => ({ key, label, width, type, hidden: false, options: [] });
+
+/** The columns every brand starts with. They can be renamed, resized, moved and hidden, not removed. */
+export const CRM_BASE_COLUMNS: CrmColumn[] = [
+  column("name", "Name", 180),
+  column("phone", "Phone", 140),
+  column("source", "Source", 140),
+  column("stage", "Stage", 120, "select"),
+  column("score", "Score", 100, "number"),
+  column("owner", "Owner", 130, "select"),
+  column("followUp", "Follow-up", 130, "date"),
+  column("budget", "Budget", 100),
+  column("bhk", "BHK", 80),
+  column("location", "Preferred location", 160),
+  column("timeline", "Timeline", 120),
+  column("purpose", "Purpose", 120),
+  column("added", "Added", 100, "date"),
+  column("active", "Last activity", 140, "date"),
+];
+
+export const isCustomColumn = (key: string) => key.startsWith(CRM_CUSTOM_PREFIX);
+
+/**
+ * The columns to show for a brand, from whatever was saved: saved order and settings first,
+ * built-ins added since then at the end, unknown or repeated keys dropped.
+ */
+export function sheetColumns(saved: unknown): CrmColumn[] {
+  const base = new Map(CRM_BASE_COLUMNS.map((c) => [c.key, c]));
+  const out: CrmColumn[] = [];
+  const seen = new Set<string>();
+  let custom = 0;
+  for (const raw of Array.isArray(saved) ? saved : []) {
+    const parsed = crmColumnSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const c = parsed.data;
+    if (seen.has(c.key)) continue;
+    const builtIn = base.get(c.key);
+    // A built-in column's kind and choices are fixed.
+    if (builtIn) out.push({ ...c, type: builtIn.type, options: [] });
+    else if (isCustomColumn(c.key) && custom < CRM_MAX_CUSTOM_COLUMNS) {
+      custom++;
+      out.push({ ...c, options: c.type === "select" ? [...new Set(c.options)] : [] });
+    } else continue;
+    seen.add(c.key);
+  }
+  for (const c of CRM_BASE_COLUMNS) if (!seen.has(c.key)) out.push({ ...c });
+  return out;
+}
+
+/** The value to store for a custom cell: "" clears it, null means it doesn't fit the column. */
+export function customValue(col: Pick<CrmColumn, "type" | "options">, raw: string): string | null {
+  const v = raw.trim();
+  if (!v) return "";
+  if (col.type === "number") {
+    const n = v.replace(/,/g, "");
+    return /^-?\d+(\.\d+)?$/.test(n) ? n : null;
+  }
+  if (col.type === "date") return z.string().date().safeParse(v).success ? v : null;
+  if (col.type === "select") return col.options.find((o) => o.toLowerCase() === v.toLowerCase()) ?? null;
+  return v;
+}
+
 export const crmLeadCreateSchema = z
   .object({
     brandId: z.string().min(1),
@@ -52,6 +140,8 @@ export const crmLeadUpdateSchema = z.object({
   followUpOn: day.nullable().optional(),
   /** Only the keys sent are changed; an empty string clears that field. */
   fields: fields.optional(),
+  /** Values of the team's own columns, by column key; same rules as fields. */
+  custom: z.record(z.string(), z.string().trim().max(500)).optional(),
 });
 export type CrmLeadUpdateInput = z.infer<typeof crmLeadUpdateSchema>;
 
@@ -96,6 +186,8 @@ export interface CrmLeadDto {
   /** YYYY-MM-DD */
   followUpOn: string | null;
   fields: Partial<Record<string, string>>;
+  /** Values of the team's own columns, by column key. */
+  custom: Partial<Record<string, string>>;
   /** Reel/ad link code (or ad:<id>) that brought the lead. */
   sourceCode: string | null;
   /** 0-100 lead score. */
@@ -147,7 +239,9 @@ export interface CrmLeadListDto {
   total: number;
   counts: { all: number; overdue: number; today: number; byStage: Partial<Record<CrmStage, number>> };
   members: CrmMemberDto[];
-  /** True for the brand owner: import, export, delete and Instagram setup. */
+  /** The brand's table columns, in order. */
+  columns: CrmColumn[];
+  /** True for the brand owner: import, export, delete, table columns and Instagram setup. */
   canManage: boolean;
 }
 

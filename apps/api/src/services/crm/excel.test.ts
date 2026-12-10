@@ -15,6 +15,7 @@ const lead = (over: Partial<CrmLeadDto> = {}): CrmLeadDto => ({
   ownerName: "Ravi",
   followUpOn: "2026-12-12",
   fields: { budget: "70L", bhk: "3" },
+  custom: {},
   sourceCode: null,
   score: 82,
   createdAt: "2026-12-01T09:00:00.000Z",

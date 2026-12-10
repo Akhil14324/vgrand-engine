@@ -168,10 +168,10 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
                 <option value="none">Unassigned</option>
                 {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </Select>
-              <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads · click a column to sort, a row to open</span>
+              <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads</span>
             </div>
             {data.items.length ? (
-              <LeadTable leads={data.items} selected={sel} onSelect={setSel} />
+              <LeadTable brandId={brandId} leads={data.items} columns={data.columns} members={data.members} canManage={data.canManage} selected={sel} onOpen={setSel} />
             ) : (
               <p className="p-4 text-sm text-muted-foreground">{data.counts.all ? "No leads match these filters." : "No leads yet."}</p>
             )}

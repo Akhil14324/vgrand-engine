@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { Prisma, prisma, type CrmLead } from "@catgpt/db";
 import {
   CRM_FIELDS,
+  customValue,
+  isCustomColumn,
+  sheetColumns,
   toCsv,
+  type CrmColumn,
+  type CrmSheetInput,
   type CrmDue,
   type CrmImportInput,
   type CrmInstagramAccountDto,
@@ -83,6 +88,7 @@ const toLeadDto = (l: CrmLead, people: CrmMemberDto[]): CrmLeadDto => ({
   ownerName: l.ownerId ? (people.find((p) => p.id === l.ownerId)?.name ?? "Former member") : null,
   followUpOn: toDay(l.followUpOn),
   fields: cleanFields(l.fields),
+  custom: cleanFields(l.custom),
   sourceCode: l.sourceCode,
   score: l.score,
   createdAt: l.createdAt.toISOString(),
@@ -107,6 +113,39 @@ async function checkOwner(brand: CrmBrand, ownerId: string | null): Promise<CrmM
   const people = await members(brand);
   if (ownerId && !people.some((p) => p.id === ownerId)) throw badRequest("The owner must be a member of this brand's workspace");
   return people;
+}
+
+/* ------------------------------ table columns ------------------------------ */
+
+async function brandColumns(brandId: string): Promise<CrmColumn[]> {
+  const sheet = await prisma.crmSheet.findUnique({ where: { brandId } });
+  return sheetColumns(sheet?.columns);
+}
+
+/** Saves the brand's table layout for the whole team. Values of a removed column are kept in the database. */
+export async function saveSheet(userId: string, input: CrmSheetInput): Promise<{ columns: CrmColumn[] }> {
+  await crmBrand(userId, input.brandId, { manage: true });
+  const columns = sheetColumns(input.columns);
+  await prisma.crmSheet.upsert({ where: { brandId: input.brandId }, create: { brandId: input.brandId, columns }, update: { columns } });
+  return { columns };
+}
+
+/** Checks an edit of custom cells against the brand's columns and returns the new JSON. */
+async function editCustom(brandId: string, current: unknown, edit: Record<string, string>): Promise<Record<string, string>> {
+  const columns = await brandColumns(brandId);
+  const out = cleanFields(current);
+  for (const [key, raw] of Object.entries(edit)) {
+    const col = columns.find((c) => c.key === key && isCustomColumn(c.key));
+    if (!col) throw badRequest("That column no longer exists. Refresh the page.");
+    const value = customValue(col, raw);
+    if (value === null) {
+      const need = col.type === "number" ? "a number" : col.type === "date" ? "a date" : "one of its choices";
+      throw badRequest(`"${col.label}" needs ${need}`);
+    }
+    if (value) out[key] = value;
+    else delete out[key];
+  }
+  return out;
 }
 
 /* ---------------------------------- leads ---------------------------------- */
@@ -188,7 +227,7 @@ export async function listLeads(userId: string, brandId: string, query: ListQuer
       : {}),
     ...(query.due ? dueFilter(query.due, today) : {}),
   };
-  const [rows, total, stages, overdue, dueToday, people] = await Promise.all([
+  const [rows, total, stages, overdue, dueToday, people, columns] = await Promise.all([
     prisma.crmLead.findMany({
       where,
       orderBy: query.due && query.due !== "none" ? [{ followUpOn: "asc" }, { id: "asc" }] : [{ lastActivityAt: "desc" }, { id: "asc" }],
@@ -200,6 +239,7 @@ export async function listLeads(userId: string, brandId: string, query: ListQuer
     prisma.crmLead.count({ where: { brandId, ...dueFilter("overdue", today) } }),
     prisma.crmLead.count({ where: { brandId, ...dueFilter("today", today) } }),
     members(brand),
+    brandColumns(brandId),
   ]);
   const byStage = Object.fromEntries(stages.map((s) => [s.stage, s._count._all]));
   return {
@@ -207,6 +247,7 @@ export async function listLeads(userId: string, brandId: string, query: ListQuer
     total,
     counts: { all: stages.reduce((n, s) => n + s._count._all, 0), overdue, today: dueToday, byStage },
     members: people,
+    columns,
     canManage: brand.canManage,
   };
 }
@@ -292,6 +333,7 @@ export async function updateLead(userId: string, id: string, input: CrmLeadUpdat
     data.fields = edit.fields;
     cleared = edit.cleared;
   }
+  if (input.custom) data.custom = await editCustom(lead.brandId, lead.custom, input.custom);
   if (history.length) {
     data.lastActivityAt = new Date();
     data.activities = { create: history };
@@ -321,6 +363,7 @@ export async function mergeInto(userId: string, id: string, otherId: string): Pr
       data: {
         ...result.data,
         fields: result.data.fields as Prisma.InputJsonValue,
+        custom: { ...cleanFields(other.custom), ...cleanFields(lead.custom) },
         activities: { create: { kind: "merge", text: `Merged with ${other.name || (other.igUsername ? `@${other.igUsername}` : other.phone) || "another lead"}`, userId } },
       },
     });
@@ -377,13 +420,15 @@ export async function importLeads(userId: string, input: CrmImportInput): Promis
 
 export async function exportLeads(userId: string, brandId: string): Promise<string> {
   const brand = await crmBrand(userId, brandId, { manage: true });
-  const [rows, people] = await Promise.all([prisma.crmLead.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }), members(brand)]);
-  const header = ["Name", "Phone", "Instagram", "Source", "Stage", "Owner", "Follow-up", "Budget", "BHK", "Location", "Timeline", "Purpose", "Added"];
+  const [rows, people, columns] = await Promise.all([prisma.crmLead.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }), members(brand), brandColumns(brandId)]);
+  const own = columns.filter((c) => isCustomColumn(c.key));
+  const label = (key: string) => columns.find((c) => c.key === key)!.label;
+  const header = ["name", "phone"].map(label).concat("Instagram", ["source", "stage", "owner", "followUp", ...CRM_FIELDS, "added"].map(label), own.map((c) => c.label));
   return toCsv([
     header,
     ...rows.map((l) => {
       const d = toLeadDto(l, people);
-      return [d.name ?? "", d.phone ?? "", d.instagram ?? "", d.source, stageLabel(d.stage), d.ownerName ?? "", d.followUpOn ?? "", ...CRM_FIELDS.map((k) => d.fields[k] ?? ""), d.createdAt.slice(0, 10)];
+      return [d.name ?? "", d.phone ?? "", d.instagram ?? "", d.source, stageLabel(d.stage), d.ownerName ?? "", d.followUpOn ?? "", ...CRM_FIELDS.map((k) => d.fields[k] ?? ""), d.createdAt.slice(0, 10), ...own.map((c) => d.custom[c.key] ?? "")];
     }),
   ]);
 }
@@ -394,10 +439,11 @@ export async function exportLeads(userId: string, brandId: string): Promise<stri
  */
 export async function exportLeadsXlsx(userId: string, brandId: string): Promise<{ file: Buffer; fileName: string }> {
   const brand = await crmBrand(userId, brandId, { manage: true });
-  const [rows, people, activities] = await Promise.all([
+  const [rows, people, activities, columns] = await Promise.all([
     prisma.crmLead.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
     members(brand),
     prisma.crmActivity.findMany({ where: { lead: { brandId } }, orderBy: { createdAt: "asc" }, take: 50_000 }),
+    brandColumns(brandId),
   ]);
   // Notes may be by people who have since left the workspace: name them too.
   const writerIds = [...new Set(activities.map((a) => a.userId).filter((v): v is string => !!v))];
@@ -406,6 +452,7 @@ export async function exportLeadsXlsx(userId: string, brandId: string): Promise<
     brand.name,
     rows.map((l) => toLeadDto(l, people)),
     activities.map((a) => ({ leadId: a.leadId, kind: a.kind, text: a.text, by: a.userId ? (writers.get(a.userId) ?? "Former member") : null, createdAt: a.createdAt })),
+    columns,
   );
   return { file: buildXlsx(sheets), fileName: excelFileName(brand.name) };
 }

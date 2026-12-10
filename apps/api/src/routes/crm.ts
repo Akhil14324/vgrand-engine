@@ -9,6 +9,7 @@ import {
   crmLeadUpdateSchema,
   crmMergeSchema,
   crmNoteSchema,
+  crmSheetSchema,
 } from "@catgpt/types";
 import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
@@ -25,6 +26,7 @@ import {
   listLeads,
   listReminders,
   mergeInto,
+  saveSheet,
   setInstagramRoute,
   updateLead,
 } from "../services/crm/service.js";
@@ -49,6 +51,9 @@ export async function crmRoutes(app: FastifyInstance) {
     const { brandId, ...query } = parseBody(listQuery, req.query);
     return listLeads(req.userId, brandId, query);
   });
+
+  /** Table columns, shared by the brand's team (changed by the owner). */
+  app.put("/crm/sheet", async (req) => saveSheet(req.userId, parseBody(crmSheetSchema, req.body)));
 
   /** Follow-ups due today or overdue, across all the user's brands. */
   app.get("/crm/reminders", async (req) => listReminders(req.userId, parseBody(z.object({ today: z.string().date() }), req.query).today));

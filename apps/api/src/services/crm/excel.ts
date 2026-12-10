@@ -1,4 +1,4 @@
-import { CRM_FIELDS, type CrmLeadDto } from "@catgpt/types";
+import { CRM_FIELDS, isCustomColumn, sheetColumns, type CrmColumn, type CrmLeadDto } from "@catgpt/types";
 import type { XlsxSheet } from "../../lib/xlsx.js";
 import { stageLabel } from "./logic.js";
 
@@ -46,7 +46,10 @@ const phoneOf = (l: CrmLeadDto) => (l.phone ? `+${l.phone}` : "");
 /** How many of a lead's latest notes / calls go into its row on the Leads sheet. */
 export const NOTES_IN_ROW = 3;
 
-export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: ExcelActivity[]): XlsxSheet[] {
+export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: ExcelActivity[], columns: CrmColumn[] = sheetColumns(null)): XlsxSheet[] {
+  // The team's names for the columns, and their own columns before the notes.
+  const label = (key: string) => columns.find((c) => c.key === key)!.label;
+  const own = columns.filter((c) => isCustomColumn(c.key));
   const byLead = new Map<string, ExcelActivity[]>();
   for (const a of activities) {
     const list = byLead.get(a.leadId);
@@ -61,16 +64,17 @@ export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: 
     // Kept to about 150 characters wide so the sheet fits one laptop screen without scrolling
     // sideways; long text wraps inside its cell instead.
     columns: [
-      { header: "Name", width: 18, wrap: true },
-      { header: "Phone", width: 15 },
-      { header: "Source", width: 14, wrap: true },
-      { header: "Stage", width: 10 },
-      { header: "Score", width: 6 },
-      { header: "Owner", width: 12, wrap: true },
-      { header: "Follow-up", width: 11 },
+      { header: label("name"), width: 18, wrap: true },
+      { header: label("phone"), width: 15 },
+      { header: label("source"), width: 14, wrap: true },
+      { header: label("stage"), width: 10 },
+      { header: label("score"), width: 6 },
+      { header: label("owner"), width: 12, wrap: true },
+      { header: label("followUp"), width: 11 },
       { header: "Requirement", width: 26, wrap: true },
-      { header: "Added", width: 11 },
-      { header: "Last activity", width: 11 },
+      { header: label("added"), width: 11 },
+      { header: label("active"), width: 11 },
+      ...own.map((c) => ({ header: c.label, width: 14, wrap: true })),
       { header: "Latest notes", width: 34, wrap: true },
     ],
     rows: leads.map((l) => {
@@ -91,6 +95,7 @@ export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: 
         requirementCell(l.fields),
         day(l.createdAt),
         day(l.lastActivityAt),
+        ...own.map((c) => l.custom[c.key] ?? ""),
         notes,
       ];
     }),
