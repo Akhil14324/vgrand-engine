@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
+  CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
 } from "@catgpt/types";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 
@@ -52,6 +52,50 @@ export const useUpdateLead = (id: string) => {
   const refresh = useRefresh();
   return useMutation({ mutationFn: (b: CrmLeadUpdateInput) => apiFetch<CrmLeadDetailDto>(`/crm/leads/${id}`, { method: "PATCH", json: b }), onSuccess: refresh });
 };
+/** One table cell. Shown at once, and saved one at a time so quick edits of a row can't undo each other. */
+export const useSaveCell = (brandId: string) => {
+  const qc = useQueryClient();
+  const key = [KEY, "leads", brandId];
+  return useMutation({
+    scope: { id: "crm-cell" },
+    mutationFn: ({ id, patch }: { id: string; patch: CrmLeadUpdateInput }) => apiFetch<CrmLeadDetailDto>(`/crm/leads/${id}`, { method: "PATCH", json: patch }),
+    onMutate: async ({ id, patch }) => {
+      await qc.cancelQueries({ queryKey: key });
+      qc.setQueriesData<CrmLeadListDto>({ queryKey: key }, (data) => {
+        if (!data) return data;
+        const items = data.items.map((l) => {
+          if (l.id !== id) return l;
+          const { fields, custom, ownerId, ...rest } = patch;
+          return {
+            ...l,
+            ...rest,
+            ...(ownerId !== undefined ? { ownerId, ownerName: data.members.find((m) => m.id === ownerId)?.name ?? null } : {}),
+            fields: { ...l.fields, ...fields },
+            custom: { ...l.custom, ...custom },
+          };
+        });
+        return { ...data, items };
+      });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: [KEY] }),
+  });
+};
+
+/** The brand's table columns (owner only). Shown at once, saved in order. */
+export const useSaveSheet = (brandId: string) => {
+  const qc = useQueryClient();
+  const key = [KEY, "leads", brandId];
+  return useMutation({
+    scope: { id: "crm-sheet" },
+    mutationFn: (columns: CrmColumn[]) => apiFetch<{ columns: CrmColumn[] }>("/crm/sheet", { method: "PUT", json: { brandId, columns } }),
+    onMutate: async (columns) => {
+      await qc.cancelQueries({ queryKey: key });
+      qc.setQueriesData<CrmLeadListDto>({ queryKey: key }, (data) => data && { ...data, columns });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
+};
+
 export const useAddLeadNote = (id: string) => {
   const refresh = useRefresh();
   return useMutation({ mutationFn: (b: CrmNoteInput) => apiFetch<{ ok: true }>(`/crm/leads/${id}/notes`, { method: "POST", json: b }), onSuccess: refresh });
@@ -85,6 +129,19 @@ export const useExportLeads = () =>
       const a = document.createElement("a");
       a.href = url;
       a.download = `leads-${localDay()}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    },
+  });
+
+/** Every lead of the brand as a real Excel (.xlsx) file, with a notes sheet. */
+export const useExportLeadsXlsx = () =>
+  useMutation({
+    mutationFn: async ({ brandId, brandName }: { brandId: string; brandName: string }) => {
+      const url = URL.createObjectURL(await apiFetchBlob(`/crm/export.xlsx?brandId=${encodeURIComponent(brandId)}`));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `leads-${brandName.replace(/[\\/:*?"<>|]+/g, " ").trim() || "brand"}-${localDay()}.xlsx`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     },

@@ -78,6 +78,7 @@ model Brand {
   updatedAt           DateTime             @updatedAt
   reelPlanItems       ReelPlanItem[]
   shortsReels         ShortsReel[]
+  crmSheet        CrmSheet?
   crmLeads            CrmLead[]
   crmInstagramRoutes  CrmInstagramRoute[]
   marketingThreads    MarketingThread[]
@@ -1716,6 +1717,8 @@ model CrmLead {
   followUpOn     DateTime?     @db.Date
   /// {budget,bhk,location,timeline,purpose}
   fields         Json          @default("{}")
+  /// Values of the team's own table columns ({c_xxx: value}). Never copied to WhatsApp or the bot.
+  custom         Json          @default("{}")
   /// Which reel/ad link or Click-to-WhatsApp ad brought this lead.
   sourceCode     String?
   /// 0-100 (budget fit, timeline, purpose...), from lead-funnel scoreLead.
@@ -1730,6 +1733,14 @@ model CrmLead {
   @@index([brandId, lastActivityAt(sort: Desc)])
   @@index([brandId, stage])
   @@index([brandId, followUpOn])
+}
+
+/// The CRM table's columns for one brand (order, names, widths, hidden, own columns).
+model CrmSheet {
+  brandId   String   @id
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  columns   Json
+  updatedAt DateTime @updatedAt
 }
 
 /// A lead's history: notes and calls typed by the team, and automatic changes.
