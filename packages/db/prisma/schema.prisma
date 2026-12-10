@@ -77,7 +77,7 @@ model Brand {
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
   reelPlanItems       ReelPlanItem[]
-  shortsReels         ShortsReel[]
+  shortsReels         ShortsReel[]
   crmSheet        CrmSheet?
   crmLeads            CrmLead[]
   crmInstagramRoutes  CrmInstagramRoute[]
