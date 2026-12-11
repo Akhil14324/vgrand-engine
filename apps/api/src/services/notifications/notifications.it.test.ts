@@ -127,6 +127,7 @@ describe.skipIf(!RUN)("notifications end to end", () => {
       EMAIL_FROM: "CatGPT <notify@catgpt.test>",
       OPENAI_API_KEY: "",
       SOCIAL_TOKEN_KEY: "b".repeat(64),
+      ADMIN_EMAILS: "operator@catgpt.test",
     });
 
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -414,6 +415,71 @@ describe.skipIf(!RUN)("notifications end to end", () => {
     await send("after sign out", bob);
     await settle();
     expect(shared.received).toHaveLength(0);
+  });
+
+  it("applies the master and per-type switches at once, saved per user and announced to open tabs", async () => {
+    const tab = await openStream(alice);
+    const { notify } = await import("./service.js");
+    const raise = (category: "video" | "carousel" | "followups") =>
+      notify({ userId: alice, category, type: `test.${category}`, title: category, body: "x", module: "test", url: "/library" });
+
+    expect((await call(alice, "PUT", "/notifications/preferences", { enabled: false })).body).toMatchObject({ enabled: false });
+    await until(() => tab.events.find((e) => e.kind === "preferences"));
+    for (const category of ["video", "carousel", "followups"] as const) expect(await raise(category), category).toBeNull();
+    // Saved server side: another device (a new request) sees it, the other user is untouched.
+    expect((await call(alice, "GET", "/notifications/preferences")).body).toMatchObject({ enabled: false });
+    expect((await call(bob, "GET", "/notifications/preferences")).body).toMatchObject({ enabled: true });
+
+    await call(alice, "PUT", "/notifications/preferences", { enabled: true, mutedCategories: ["video"] });
+    expect(await raise("video")).toBeNull();
+    expect(await raise("carousel")).not.toBeNull();
+    await call(alice, "PUT", "/notifications/preferences", { mutedCategories: ["carousel"] });
+    expect(await raise("carousel")).toBeNull();
+    expect(await raise("video")).not.toBeNull();
+    await call(alice, "PUT", "/notifications/preferences", { mutedCategories: [] });
+    tab.close();
+    await settle();
+  });
+
+  it("does not send a queued push after the master switch is turned off", async () => {
+    laptop.answers = [503];
+    const n = (await send("queued then off"))!;
+    await until(() => deliveries(n.id), (d) => d.some((x) => x.status === "pending" && x.attempts === 1));
+    await call(alice, "PUT", "/notifications/preferences", { enabled: false });
+    await prisma.notificationDelivery.updateMany({ where: { notificationId: n.id, status: "pending" }, data: { nextAttemptAt: new Date() } });
+    await (await import("./delivery.js")).processDueDeliveries();
+    await until(() => deliveries(n.id), (d) => d.some((x) => x.status === "skipped"));
+    expect(laptop.received.filter((p) => p.id === n.id)).toHaveLength(0);
+    await call(alice, "PUT", "/notifications/preferences", { enabled: true });
+  });
+
+  it("tells the owner once when a video finishes rendering", async () => {
+    const brand = await prisma.brand.create({ data: { userId: alice, name: "Acme" } });
+    const video = await prisma.videoProject.create({ data: { userId: alice, brandId: brand.id, title: "Launch", brief: {}, status: "review" } });
+    const { notifyVideoRenderSettled } = await import("./triggers.js");
+    await notifyVideoRenderSettled(video.id);
+    await notifyVideoRenderSettled(video.id);
+    const ready = await ofType(alice, "video.ready");
+    expect(ready).toHaveLength(1);
+    expect(ready[0]).toMatchObject({ category: "video", url: "/reels" });
+    await prisma.brand.delete({ where: { id: brand.id } });
+  });
+
+  it("shows integrations only to an operator, without any key value", async () => {
+    expect((await call(null, "GET", "/integrations")).status).toBe(401);
+    expect((await call(alice, "GET", "/integrations")).status).toBe(403);
+    expect((await call(alice, "POST", "/integrations/openai/test")).status).toBe(403);
+    expect((await call(alice, "GET", "/integrations/access")).body).toEqual({ admin: false });
+    const { email } = await prisma.user.findUniqueOrThrow({ where: { id: alice } });
+    await prisma.user.update({ where: { id: alice }, data: { email: "operator@catgpt.test" } });
+    try {
+      const one = await call<{ state: string }>(alice, "POST", "/integrations/firebase/test");
+      expect(one.body.state).toBe("connected");
+      expect(JSON.stringify(one.body)).not.toContain("PRIVATE KEY");
+      expect((await call(alice, "POST", "/integrations/nope/test")).status).toBe(404);
+    } finally {
+      await prisma.user.update({ where: { id: alice }, data: { email } });
+    }
   });
 
   it("emails only what is opted in, still unread after the delay, and only once", async () => {

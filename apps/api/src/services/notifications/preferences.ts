@@ -9,6 +9,7 @@ export async function getPreferences(userId: string): Promise<NotificationPrefer
   const row = await prisma.notificationPreference.findUnique({ where: { userId } });
   if (!row) return { ...DEFAULT_NOTIFICATION_PREFERENCES };
   return {
+    enabled: row.enabled,
     inApp: row.inApp,
     push: row.push,
     email: row.email,

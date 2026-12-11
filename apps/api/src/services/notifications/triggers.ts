@@ -44,7 +44,7 @@ export const notifyGenerationSettled = safe("generation", async (generationId: s
   if (g.status === "failed") {
     return notify({
       ...base,
-      category: "failures",
+      category: what === "carousel" ? "carousel" : "failures",
       type: "generation.failed",
       title: `Your ${what} could not be completed`,
       body: `${quote(g.prompt)} failed. Open the chat to try again.`,
@@ -53,7 +53,7 @@ export const notifyGenerationSettled = safe("generation", async (generationId: s
   if (what === "reply" && Date.now() - g.createdAt.getTime() < SLOW_TURN_MS) return;
   return notify({
     ...base,
-    category: "ai_results",
+    category: what === "carousel" ? "carousel" : "ai_results",
     type: "generation.completed",
     title: `Your ${what} is ready`,
     body: quote(g.prompt, 120),
@@ -248,6 +248,27 @@ export const notifyGuavaAudit = safe("guava-audit", async (id: string) => {
   });
 });
 
+/* ------------------------------ video studio ------------------------------- */
+
+export const notifyVideoRenderSettled = safe("video-render", async (projectId: string) => {
+  const v = await prisma.videoProject.findUnique({ where: { id: projectId } });
+  if (!v || (v.status !== "review" && v.status !== "failed")) return;
+  const ok = v.status === "review";
+  const label = quote(v.title || "Untitled video");
+  await notify({
+    userId: v.userId,
+    category: "video",
+    type: ok ? "video.ready" : "video.failed",
+    title: ok ? "Your video is ready to review" : "Your video could not be rendered",
+    body: ok ? `${label} has finished rendering.` : clip(v.errorMessage ?? `${label} failed.`, 200),
+    module: "video",
+    recordId: v.id,
+    url: "/reels",
+    // A later re-render of the same project is a new event.
+    dedupeKey: `video:${v.id}:${v.status}:${v.updatedAt.getTime()}`,
+  });
+});
+
 /* --------------------------------- reels ----------------------------------- */
 
 export const notifyReelSettled = safe("reel", async (reelId: string) => {
@@ -257,7 +278,7 @@ export const notifyReelSettled = safe("reel", async (reelId: string) => {
   const label = quote(r.title || r.topic || "Untitled reel");
   await notify({
     userId: r.userId,
-    category: ok ? "ai_results" : "failures",
+    category: "video",
     type: ok ? "reel.ready" : "reel.failed",
     title: ok ? "Your reel is ready" : "Your reel could not be rendered",
     body: ok ? `${label} has finished rendering.` : `${label} failed. Open it to try again.`,

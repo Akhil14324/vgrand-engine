@@ -30,8 +30,12 @@ import {
   Trash2,
   X,
   type LucideIcon,
+  Bell,
+  Plug,
 } from "lucide-react";
 import type { ConversationDto } from "@catgpt/types";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useStudio } from "@/lib/store";
 import { THEME_ICONS } from "@/lib/theme-icons";
@@ -339,6 +343,13 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 function SettingsMenu({ onNavigate }: { onNavigate?: () => void }) {
   const router = useRouter();
   const setMemoryDialogOpen = useStudio((s) => s.setMemoryDialogOpen);
+  const { user } = useAuth();
+  const access = useQuery({
+    queryKey: ["integrations", "access"],
+    enabled: !!user,
+    staleTime: 10 * 60_000,
+    queryFn: () => apiFetch<{ admin: boolean }>("/integrations/access"),
+  });
   const go = (href: string) => {
     onNavigate?.();
     router.push(href);
@@ -363,6 +374,16 @@ function SettingsMenu({ onNavigate }: { onNavigate?: () => void }) {
           <Brain className="mr-2 h-3.5 w-3.5" />
           Manage memory
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => go("/notifications?tab=settings")}>
+          <Bell className="mr-2 h-3.5 w-3.5" />
+          Notifications
+        </DropdownMenuItem>
+        {access.data?.admin && (
+          <DropdownMenuItem onClick={() => go("/integrations")}>
+            <Plug className="mr-2 h-3.5 w-3.5" />
+            Integrations
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => go("/privacy")}>Privacy Policy</DropdownMenuItem>
         <DropdownMenuItem onClick={() => go("/terms")}>Terms of Service</DropdownMenuItem>

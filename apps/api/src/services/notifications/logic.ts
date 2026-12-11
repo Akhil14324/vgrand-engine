@@ -28,12 +28,14 @@ export function planDelivery(
   category: NotificationCategory,
   prefs: NotificationPreferencesDto,
   available: { push: boolean; email: boolean },
+  /** A failure is worth an email even in a category whose successes are not. */
+  failed = false,
 ): DeliveryPlan | null {
-  if (prefs.mutedCategories.includes(category)) return null;
+  if (!prefs.enabled || prefs.mutedCategories.includes(category)) return null;
   const plan = {
     inApp: prefs.inApp,
     push: prefs.push && available.push,
-    email: prefs.email && available.email && EMAIL_CATEGORIES.has(category),
+    email: prefs.email && available.email && (failed || EMAIL_CATEGORIES.has(category)),
   };
   return plan.inApp || plan.push || plan.email ? plan : null;
 }

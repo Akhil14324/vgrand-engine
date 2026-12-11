@@ -12,7 +12,7 @@ import {
 } from "@catgpt/types";
 import { env } from "../env.js";
 import { HttpError, badRequest, notFound, parseBody, unauthorized } from "../lib/errors.js";
-import { subscribeUserEvents } from "../services/events.js";
+import { publishUserEvent, subscribeUserEvents } from "../services/events.js";
 import { sendAnnouncement } from "../services/notifications/announcements.js";
 import { listDevices, registerDevice, removeDevice, removeDeviceById } from "../services/notifications/devices.js";
 import { parseServiceAccount } from "../services/notifications/fcm.js";
@@ -152,9 +152,12 @@ export async function notificationRoutes(app: FastifyInstance) {
 
   app.get("/notifications/preferences", auth, async (req) => getPreferences(req.userId));
 
-  app.put("/notifications/preferences", auth, async (req) =>
-    savePreferences(req.userId, parseBody(updateNotificationPreferencesSchema, req.body)),
-  );
+  app.put("/notifications/preferences", auth, async (req) => {
+    const saved = await savePreferences(req.userId, parseBody(updateNotificationPreferencesSchema, req.body));
+    // Open tabs and other devices pick the change up at once.
+    publishUserEvent(req.userId, { kind: "preferences", unread: await unreadCount(req.userId) });
+    return saved;
+  });
 
   /* ------------------------------ push devices ----------------------------- */
 

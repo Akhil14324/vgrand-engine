@@ -31,6 +31,29 @@ function write(value: Stored | null) {
   }
 }
 
+/**
+ * What this person chose on this browser. Kept through sign-out, so signing in
+ * again restores push (or keeps the question from coming back).
+ */
+export type PushChoice = "enabled" | "disabled" | "later";
+const choiceKey = (userId: string) => `catgpt-push-choice:${userId}`;
+
+export function getPushChoice(userId: string): PushChoice | null {
+  try {
+    return localStorage.getItem(choiceKey(userId)) as PushChoice | null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPushChoice(userId: string, choice: PushChoice) {
+  try {
+    localStorage.setItem(choiceKey(userId), choice);
+  } catch {
+    // storage unavailable: the question may be asked again
+  }
+}
+
 export type PushSupport = "supported" | "unsupported" | "ios-needs-install";
 
 export function pushSupport(): PushSupport {
@@ -91,6 +114,7 @@ async function register(userId: string, config: FirebasePushConfig) {
     await apiFetch("/notifications/devices", { method: "DELETE", json: { token: previous.token } }).catch(() => {});
   }
   write({ userId, token });
+  setPushChoice(userId, "enabled");
 }
 
 /** Whether this browser is receiving push for this account. */
@@ -140,9 +164,16 @@ export async function dropLocalPush(): Promise<void> {
  */
 export async function syncPush(userId: string, config: FirebasePushConfig): Promise<void> {
   if (pushSupport() !== "supported") return;
-  const stored = read();
-  if (!stored) return;
-  if (stored.userId !== userId) return void (await dropLocalPush());
-  if (Notification.permission !== "granted") return void (await disablePush());
+  let stored = read();
+  if (stored && stored.userId !== userId) {
+    await dropLocalPush();
+    stored = null;
+  }
+  if (stored) {
+    if (Notification.permission !== "granted") return void (await disablePush());
+  } else if (getPushChoice(userId) !== "enabled" || Notification.permission !== "granted") {
+    // Nothing to restore: push comes back after sign-out only where it was turned on.
+    return;
+  }
   await register(userId, config);
 }

@@ -1154,3 +1154,4 @@ export * from "./lead-funnel";
 export * from "./seo";
 export * from "./notifications";
 export * from "./review-qr";
+export * from "./integrations";

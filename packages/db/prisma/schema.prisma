@@ -2032,6 +2032,7 @@ model PushDevice {
 model NotificationPreference {
   userId          String   @id
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled         Boolean  @default(true)
   inApp           Boolean  @default(true)
   push            Boolean  @default(true)
   email           Boolean  @default(false)

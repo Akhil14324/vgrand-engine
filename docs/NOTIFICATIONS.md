@@ -75,6 +75,14 @@ To add a trigger: write it in `triggers.ts` with a dedupe key and call it where 
 - Live in-app alert with an optional chime; installed-app icon badge where supported.
 - Settings tab: in-app, push, sound, email, each category, push on this device, device list, test button. Saved per account. A muted category creates nothing on any channel.
 
+### Settings, popup and integrations
+
+- **Settings > Notifications** (sidebar gear): All Notifications (master), Browser Push, In-App, Sounds, Email, and one switch per type. "Important Alerts" covers failures and security. Saved per account (`NotificationPreference.enabled` and `mutedCategories`) and announced to open tabs as a `preferences` stream event.
+- **First-visit popup:** once per account and browser, only when push is configured and supported and not blocked. The browser's permission prompt opens only from "Enable Notifications". The answer is kept through sign-out; push turned on is restored at the next sign-in.
+- **Settings > Integrations:** visible only to the sign-in emails in `ADMIN_EMAILS`. Shows Connected, Not Configured, Connection Failed, or "Configured, not tested" (no free check exists). Only variable names and states are returned, never values.
+- Video studio renders now notify (`video.ready` / `video.failed`); reels and videos use the `video` type, carousels the `carousel` type.
+- Migration `20261211120000_notification_master_switch` adds one column.
+
 ## 4. Environment variables (API only)
 
 | Variable | Required | Purpose |

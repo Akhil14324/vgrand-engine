@@ -92,7 +92,7 @@ describe("retries", () => {
 });
 
 describe("delivery planning", () => {
-  const prefs = { inApp: true, push: true, email: true, sound: true, mutedCategories: [] };
+  const prefs = { enabled: true, inApp: true, push: true, email: true, sound: true, mutedCategories: [] };
   const all = { push: true, email: true };
 
   it("creates nothing for a muted category or with every channel off", () => {

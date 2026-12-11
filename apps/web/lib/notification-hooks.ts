@@ -67,6 +67,7 @@ export function useUnreadCount() {
 }
 
 export const setUnread = (qc: QueryClient, unread: number) => qc.setQueryData(KEYS.unread, unread);
+export const refreshPreferences = (qc: QueryClient) => qc.invalidateQueries({ queryKey: KEYS.prefs });
 export const refreshLists = (qc: QueryClient) => qc.invalidateQueries({ queryKey: KEYS.lists });
 
 function editLists(qc: QueryClient, fn: (items: NotificationDto[]) => NotificationDto[]) {
@@ -121,6 +122,7 @@ export function useNotificationPreferences() {
   return useQuery({
     queryKey: KEYS.prefs,
     enabled: !!user,
+    refetchOnWindowFocus: true,
     queryFn: () => apiFetch<NotificationPreferencesDto>("/notifications/preferences"),
   });
 }

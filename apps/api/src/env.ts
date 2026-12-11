@@ -131,6 +131,8 @@ const envSchema = z.object({
   FIREBASE_MESSAGING_SENDER_ID: opt(z.string().regex(/^\d+$/)),
   /** The Web Push certificate's public key (Cloud Messaging settings). */
   FIREBASE_VAPID_PUBLIC_KEY: opt(z.string().regex(/^[A-Za-z0-9_-]{87}$/, "expected an 87-char base64url public key")),
+  /** Comma-separated sign-in emails allowed to see and test the server integrations. */
+  ADMIN_EMAILS: opt(z.string().min(3)),
   /** Secret for POST /admin/notifications/announcements. Unset = endpoint disabled. */
   NOTIFY_ADMIN_TOKEN: opt(z.string().min(32)),
   /** Read and deleted notifications older than this many days are purged. */

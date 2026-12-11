@@ -22,6 +22,7 @@ import {
   type SourceInfo,
   type VoiceClip,
 } from "./video-render-logic.js";
+import { notifyVideoRenderSettled } from "./notifications/triggers.js";
 
 /** Accept the rendered length if it's within this many seconds of the brief (frame rounding). */
 const DURATION_TOLERANCE_SEC = 1;
@@ -182,6 +183,7 @@ export async function runRenderJob(projectId: string): Promise<void> {
     });
   } finally {
     await rm(workDir, { recursive: true, force: true });
+    void notifyVideoRenderSettled(projectId);
   }
 }
 
