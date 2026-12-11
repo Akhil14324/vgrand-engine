@@ -79,6 +79,7 @@ export async function runDelivery(id: string): Promise<void> {
   // State may have moved on since the row was queued (or since the last try).
   if (n.deletedAt || n.readAt) return void (await settle(id, "skipped", "already handled in the app"));
   const prefs = await getPreferences(n.userId);
+  if (!prefs.enabled) return void (await settle(id, "skipped", "notifications turned off"));
   if (prefs.mutedCategories.includes(n.category as never)) return void (await settle(id, "skipped", "category muted"));
 
   let result: PushResult;

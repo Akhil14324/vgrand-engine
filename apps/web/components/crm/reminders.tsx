@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { toast } from "@/components/ui/toaster";
 import { useAuth } from "@/lib/auth";
 import { localDay, useCrmReminders } from "@/lib/crm-hooks";
+import { useNotificationPreferences } from "@/lib/notification-hooks";
 import { dayLabel, leadName } from "./labels";
 
 const SEEN_KEY = "catgpt-crm-reminded";
@@ -56,19 +57,21 @@ async function systemNotify(title: string, body: string, url: string, tag: strin
 export function CrmReminderWatcher() {
   const { user } = useAuth();
   const { data } = useCrmReminders(!!user);
+  const prefs = useNotificationPreferences().data;
 
   useEffect(() => {
-    if (!data?.items.length) return;
+    if (!data?.items.length || !prefs?.enabled || prefs.mutedCategories.includes("followups")) return;
     const seen = readSeen();
     // Follow-ups due today are announced by app notifications; this covers overdue ones.
     const fresh = data.items.filter((r) => r.daysOverdue > 0 && !seen.includes(r.leadId));
     if (!fresh.length) return;
     writeSeen([...seen, ...fresh.map((r) => r.leadId)]);
     const first = fresh[0]!;
-    toast.info(fresh.length === 1 ? `${dueText(first)}: ${leadName(first)}` : `${fresh.length} lead follow-ups are overdue`);
+    if (prefs.inApp) toast.info(fresh.length === 1 ? `${dueText(first)}: ${leadName(first)}` : `${fresh.length} lead follow-ups are overdue`);
+    if (!prefs.push) return;
     if (fresh.length === 1) void systemNotify("Lead follow-up", `${leadName(first)} - ${dueText(first)}`, leadHref(first), `crm-${first.leadId}`);
     else void systemNotify("Lead follow-ups", `${fresh.length} leads are overdue`, "/crm", "crm-many");
-  }, [data]);
+  }, [data, prefs]);
 
   return null;
 }

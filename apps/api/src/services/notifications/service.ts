@@ -54,7 +54,8 @@ export const unreadCount = (userId: string) =>
 export async function notify(input: NotifyInput): Promise<Notification | null> {
   try {
     const prefs = await getPreferences(input.userId);
-    const plan = planDelivery(input.category, prefs, { push: env.pushConfigured, email: env.emailConfigured });
+    const available = { push: env.pushConfigured, email: env.emailConfigured };
+    const plan = planDelivery(input.category, prefs, available, input.type.endsWith("failed"));
     if (!plan) return null;
     const devices = plan.push
       ? await prisma.pushDevice.findMany({ where: { userId: input.userId }, select: { id: true } })

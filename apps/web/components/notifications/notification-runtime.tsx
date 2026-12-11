@@ -14,8 +14,9 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { API_URL } from "@/lib/config";
 import { applyNotificationUrl, useBellOpen } from "@/lib/notification-links";
-import { refreshLists, setUnread, useNotificationConfig, useUnreadCount } from "@/lib/notification-hooks";
+import { refreshLists, refreshPreferences, setUnread, useNotificationConfig, useUnreadCount } from "@/lib/notification-hooks";
 import { syncPush } from "@/lib/push";
+import { PermissionPrompt } from "./permission-prompt";
 import { useStudio } from "@/lib/store";
 
 const PENDING_LINK = "catgpt-pending-notification";
@@ -180,6 +181,8 @@ export function NotificationRuntime() {
 
   useNotificationStream(userId, (event) => {
     setUnread(qc, event.unread);
+    if (event.kind === "preferences" || event.kind === "ready") void refreshPreferences(qc);
+    if (event.kind === "preferences") return;
     void refreshLists(qc); // "ready" also lands here: catches up after a gap
     if (event.kind !== "created") return;
     // Only the tab being looked at reacts; hidden ones are covered by push.
@@ -268,19 +271,22 @@ export function NotificationRuntime() {
   const dismiss = useCallback((id: string) => setAlerts((a) => a.filter((x) => x.id !== id)), []);
 
   return (
-    <div aria-live="polite" className="pointer-events-none fixed right-3 top-14 z-[90] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2">
-      {alerts.map((n) => (
-        <Alert
-          key={n.id}
-          notification={n}
-          onDismiss={dismiss}
-          onOpen={() => {
-            dismiss(n.id);
-            follow(n.url, n.id);
-          }}
-        />
-      ))}
-    </div>
+    <>
+      <PermissionPrompt />
+      <div aria-live="polite" className="pointer-events-none fixed right-3 top-14 z-[90] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2">
+        {alerts.map((n) => (
+          <Alert
+            key={n.id}
+            notification={n}
+            onDismiss={dismiss}
+            onOpen={() => {
+              dismiss(n.id);
+              follow(n.url, n.id);
+            }}
+          />
+        ))}
+      </div>
+    </>
   );
 }
 

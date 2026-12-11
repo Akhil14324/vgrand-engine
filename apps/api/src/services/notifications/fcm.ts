@@ -61,6 +61,11 @@ export function classifyFcmResponse(status: number, body: unknown, retryAfter: s
 
 let cached: { for: string; token: string; expiresAt: number } | null = null;
 
+/** Makes the next call sign in again (connection tests, a refused token). */
+export function forgetAccessToken(): void {
+  cached = null;
+}
+
 export async function accessToken(account: ServiceAccount): Promise<string> {
   if (cached && cached.for === account.clientEmail && cached.expiresAt > Date.now() + 60_000) return cached.token;
   const assertion = await new SignJWT({ scope: SCOPE })

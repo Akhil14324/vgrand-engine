@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Trash2 } from "lucide-react";
-import { NOTIFICATION_CATEGORIES, type FirebasePushConfig, type NotificationCategory } from "@catgpt/types";
+import { NOTIFICATION_TOGGLES, type FirebasePushConfig, type NotificationCategory } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -13,7 +13,7 @@ import {
   useRemoveDevice,
   useSavePreferences,
 } from "@/lib/notification-hooks";
-import { disablePush, enablePush, isPushEnabled, pushSupport, type PushSupport } from "@/lib/push";
+import { disablePush, enablePush, isPushEnabled, pushSupport, setPushChoice, type PushSupport } from "@/lib/push";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,9 +38,11 @@ function ThisDevice({ config }: { config: FirebasePushConfig | null }) {
   const [support, setSupport] = useState<PushSupport | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
 
   const refresh = useCallback(async () => {
     setSupport(pushSupport());
+    setBlocked(typeof Notification !== "undefined" && Notification.permission === "denied");
     if (user) setEnabled(await isPushEnabled(user.id).catch(() => false));
   }, [user]);
   useEffect(() => void refresh(), [refresh]);
@@ -66,6 +68,8 @@ function ThisDevice({ config }: { config: FirebasePushConfig | null }) {
         ? "This browser does not support push notifications. In-app notifications still work."
         : !config
           ? "Push notifications are not configured on this server yet."
+          : blocked
+            ? "Notifications are blocked for CatGPT in this browser. Allow them in the browser's site settings, then reload this page."
           : enabled
             ? "This device receives push notifications, even when CatGPT is closed (as far as your system allows it)."
             : "Get notified when CatGPT is in the background or closed. Your browser will ask for permission.";
@@ -77,14 +81,17 @@ function ThisDevice({ config }: { config: FirebasePushConfig | null }) {
         <CardDescription>{support === null ? "Checking this browser…" : message}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
-        {support === "supported" && config && user && (
+        {support === "supported" && config && user && !blocked && (
           <Button
             size="sm"
             variant={enabled ? "outline" : "default"}
             disabled={busy}
             onClick={() =>
               enabled
-                ? run(disablePush, "Push turned off on this device")
+                ? run(async () => {
+                    setPushChoice(user.id, "disabled");
+                    await disablePush();
+                  }, "Push turned off on this device")
                 : run(() => enablePush(user.id, config), "Push turned on for this device")
             }
           >
@@ -101,6 +108,8 @@ function ThisDevice({ config }: { config: FirebasePushConfig | null }) {
 }
 
 export function NotificationSettings() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
   const prefs = useNotificationPreferences();
   const config = useNotificationConfig();
   const devices = usePushDevices();
@@ -110,16 +119,38 @@ export function NotificationSettings() {
   if (prefs.isError) return <p className="text-sm text-destructive">Could not load your notification settings.</p>;
   if (!prefs.data) return <Skeleton className="h-64 w-full" />;
   const p = prefs.data;
-  const toggleCategory = (id: NotificationCategory, on: boolean) =>
-    save.mutate(
-      { mutedCategories: on ? p.mutedCategories.filter((c) => c !== id) : [...p.mutedCategories, id] },
-      { onError: () => toast.error("Could not save that change") },
-    );
+  const pushConfig = config.data?.push ?? null;
   const set = (patch: Parameters<typeof save.mutate>[0]) => save.mutate(patch, { onError: () => toast.error("Could not save that change") });
+  const toggle = (ids: NotificationCategory[], on: boolean) =>
+    set({ mutedCategories: [...p.mutedCategories.filter((c) => !ids.includes(c)), ...(on ? [] : ids)] });
+
+  // Turning push on also registers this browser; the permission prompt needs this click.
+  const setPush = async (on: boolean) => {
+    if (on && user && pushConfig && pushSupport() === "supported") {
+      try {
+        if (!(await isPushEnabled(user.id))) await enablePush(user.id, pushConfig);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Push could not be turned on");
+        return;
+      } finally {
+        void qc.invalidateQueries({ queryKey: ["notifications", "devices"] });
+      }
+    }
+    set({ push: on });
+  };
 
   return (
     <div className="space-y-4">
-      <ThisDevice config={config.data?.push ?? null} />
+      <Card>
+        <CardContent className="pt-4">
+          <Row
+            label="All Notifications"
+            hint={p.enabled ? "The master switch for everything below." : "Everything is off. Your other choices are kept for later."}
+            checked={p.enabled}
+            onChange={(v) => set({ enabled: v })}
+          />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -127,18 +158,30 @@ export function NotificationSettings() {
           <CardDescription>Saved to your account and applied on every device.</CardDescription>
         </CardHeader>
         <CardContent className="divide-y">
-          <Row label="In-app notifications" hint="The bell, the notification centre and live alerts." checked={p.inApp} onChange={(v) => set({ inApp: v })} />
-          <Row label="Push notifications" hint="Sent to the devices where you turned push on." checked={p.push} onChange={(v) => set({ push: v })} />
-          <Row label="Sound" hint="A short chime in the app, and sound on push where your system allows it." checked={p.sound} onChange={(v) => set({ sound: v })} />
+          <Row
+            label="Browser Push Notifications"
+            hint={
+              !pushConfig
+                ? "Push is not configured on this server yet."
+                : typeof Notification !== "undefined" && Notification.permission === "denied"
+                  ? "Blocked in this browser. Allow notifications in its site settings to receive them here."
+                  : "Sent to the devices where you allowed notifications."
+            }
+            checked={p.push && Boolean(pushConfig)}
+            disabled={!p.enabled || !pushConfig}
+            onChange={(v) => void setPush(v)}
+          />
+          <Row label="In-App Notifications" hint="The bell, the notification centre and live alerts." checked={p.inApp} disabled={!p.enabled} onChange={(v) => set({ inApp: v })} />
+          <Row label="Notification Sounds" hint="A short chime in the app, and sound on push where your system allows it." checked={p.sound} disabled={!p.enabled} onChange={(v) => set({ sound: v })} />
           <Row
             label="Email"
             hint={
               config.data?.emailAvailable
-                ? "Failures, team, security and announcements, only if still unread after 5 minutes."
+                ? "Failures, reminders, team, security and announcements, only if still unread after 5 minutes."
                 : "Email is not configured on this server."
             }
             checked={p.email && Boolean(config.data?.emailAvailable)}
-            disabled={!config.data?.emailAvailable}
+            disabled={!p.enabled || !config.data?.emailAvailable}
             onChange={(v) => set({ email: v })}
           />
         </CardContent>
@@ -147,14 +190,23 @@ export function NotificationSettings() {
       <Card>
         <CardHeader>
           <CardTitle>What you are notified about</CardTitle>
-          <CardDescription>A category turned off creates no notifications on any channel.</CardDescription>
+          <CardDescription>A type turned off creates no notifications on any channel.</CardDescription>
         </CardHeader>
         <CardContent className="divide-y">
-          {NOTIFICATION_CATEGORIES.map((c) => (
-            <Row key={c.id} label={c.label} hint={c.description} checked={!p.mutedCategories.includes(c.id)} onChange={(v) => toggleCategory(c.id, v)} />
+          {NOTIFICATION_TOGGLES.map((t) => (
+            <Row
+              key={t.label}
+              label={t.label}
+              hint={t.hint}
+              checked={!t.categories.some((c) => p.mutedCategories.includes(c))}
+              disabled={!p.enabled}
+              onChange={(v) => toggle(t.categories, v)}
+            />
           ))}
         </CardContent>
       </Card>
+
+      <ThisDevice config={pushConfig} />
 
       {!!devices.data?.length && (
         <Card>
