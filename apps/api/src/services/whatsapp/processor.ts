@@ -98,7 +98,7 @@ export function registerWhatsappHandlers(): void {
     const id = (job.payload as { messageId?: string }).messageId;
     if (!id) return;
     try {
-      await handleInbound(id);
+      await handleInbound(id, job.attempts > 1);
     } finally {
       await captureWhatsappLeadForMessage(id); // the bot may have moved the stage or learned details
       const msg = await prisma.whatsappMessage.findUnique({ where: { id }, select: { contactId: true } });
