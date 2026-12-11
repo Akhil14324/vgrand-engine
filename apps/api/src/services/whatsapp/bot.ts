@@ -4,7 +4,7 @@ import { env } from "../../env.js";
 import { loadBrandContext } from "../../lib/brand.js";
 import { getClient } from "../chat.js";
 import { findScopeDocuments, retrievePassages } from "../documents.js";
-import { advanceStage, menuItemFromReply, parseAiReply, visitSlotFromReply, wantsHuman, withAiDisclosure, REPLY_WINDOW_MS } from "./logic.js";
+import { advanceStage, menuItemFromReply, parseAiReply, visitSlotFromReply, wantsHuman, withAiDisclosure, serialByKey, REPLY_WINDOW_MS } from "./logic.js";
 import { answerLoan, bookVisit, hasUpcomingVisit, offerVisitSlots, startLoanCheck } from "./funnel.js";
 import { isNri, loanAnswerFromReply } from "@catgpt/types";
 import { alertBrokers } from "./alerts.js";
@@ -21,6 +21,8 @@ const timing = (event: string, data: Record<string, unknown>) => console.log(JSO
  *  - ai:     the model answers from the brand's profile and PDFs and captures lead fields.
  *  - hybrid: greeting + menu on a new conversation, then the AI handles free text.
  * A human takeover (botPaused) or a handoff keyword silences the bot.
+ * Messages of one chat are handled one at a time, and each gets an answer: when several wait,
+ * the AI answers once, on the newest.
  */
 
 const DEFAULT_GREETING = "Hi! Thanks for reaching out. How can we help you today?";
@@ -60,21 +62,31 @@ async function runMenuItem(number: WhatsappNumber, contact: WhatsappContact, ite
   if (contact.stage === "new") await prisma.whatsappContact.update({ where: { id: contact.id }, data: { stage: "engaged" } });
 }
 
-export async function handleInbound(messageId: string): Promise<void> {
-  const t0 = Date.now();
+const oneChatAtATime = serialByKey();
+
+/** `retry` = this message's job has run before, so a bot reply after it may already be its answer. */
+export async function handleInbound(messageId: string, retry = false): Promise<void> {
   const msg = await prisma.whatsappMessage.findUnique({ where: { id: messageId } });
-  if (!msg || msg.direction !== "in") return;
+  // A reaction (👍 on one of our messages) needs no answer and must not hand the chat over.
+  if (!msg || msg.direction !== "in" || msg.type === "reaction") return;
+  await oneChatAtATime(msg.contactId, () => respond(msg, retry));
+}
+
+async function respond(msg: WhatsappMessage, retry: boolean): Promise<void> {
+  const t0 = Date.now();
+  const repliedAfter = (sources: string[]) =>
+    prisma.whatsappMessage.findFirst({ where: { contactId: msg.contactId, direction: "out", createdAt: { gt: msg.createdAt }, source: { in: sources } }, select: { id: true } });
   const [number, contact, answered] = await Promise.all([
     prisma.whatsappNumber.findUnique({ where: { id: msg.numberId } }),
     prisma.whatsappContact.findUnique({ where: { id: msg.contactId } }),
-    // A reply sent after this message means it was already handled (retry) or a human answered.
-    prisma.whatsappMessage.findFirst({ where: { contactId: msg.contactId, direction: "out", createdAt: { gt: msg.createdAt }, source: { in: ["bot", "human"] } }, select: { id: true } }),
+    // A human reply after this message settles it. A bot reply may be for an earlier message.
+    repliedAfter(retry ? ["bot", "human"] : ["human"]),
   ]);
   // Brokers ("staff") message this number too; the bot never answers them.
   if (!number || !contact || contact.kind === "staff" || number.status !== "active" || number.botMode === "off" || contact.botPaused || answered) return;
   // Read ticks + "typing…" right away so the customer sees life while we work.
   if (msg.waMessageId) void markReadTyping(decryptToken(number.accessTokenEnc), number.phoneNumberId, msg.waMessageId);
-  timing("bot.start", { messageId, waitedMs: Date.now() - msg.createdAt.getTime(), setupMs: ms(t0) });
+  timing("bot.start", { messageId: msg.id, waitedMs: Date.now() - msg.createdAt.getTime(), setupMs: ms(t0) });
 
   // A tapped loan answer continues the eligibility check.
   const loan = loanAnswerFromReply(msg.replyId);
@@ -99,6 +111,13 @@ export async function handleInbound(messageId: string): Promise<void> {
   const brandName = fresh ? ((await prisma.brand.findUnique({ where: { id: number.brandId }, select: { name: true } }))?.name ?? "us") : "";
   // Every new conversation starts by saying this is an AI assistant.
   const greeting = withAiDisclosure(number.greeting || DEFAULT_GREETING, brandName);
+  // The same menu twice in a row is noise.
+  if (number.botMode === "menu" && menu.length && (await repliedAfter(["bot"]))) return;
+  // They have already typed something newer: answer once, there, with this message in view.
+  if (!fresh && number.botMode !== "menu") {
+    const newer = await prisma.whatsappMessage.findFirst({ where: { contactId: contact.id, direction: "in", type: "text", id: { not: msg.id }, createdAt: { gt: msg.createdAt } }, select: { id: true } });
+    if (newer) return;
+  }
   if (number.botMode === "menu" || (number.botMode === "hybrid" && fresh)) {
     if (menu.length) return sendMenu(number, contact, greeting, menu);
     if (number.botMode === "menu") return sendText(number, contact, greeting, "bot");
@@ -116,7 +135,7 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
   const [brand, docs, history] = await Promise.all([
     loadBrandContext(number.brandId),
     findScopeDocuments({ conversationId: null, workspaceId: null, brandId: number.brandId }).catch(() => []),
-    prisma.whatsappMessage.findMany({ where: { contactId: contact.id }, orderBy: { createdAt: "desc" }, take: 12 }),
+    prisma.whatsappMessage.findMany({ where: { contactId: contact.id, id: { not: current.id }, type: { not: "reaction" } }, orderBy: { createdAt: "desc" }, take: 11 }),
   ]);
   const tLoad = ms(t0);
   let passages: string[] = [];
@@ -153,7 +172,8 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
     .filter(Boolean)
     .join("\n\n");
 
-  const turns = history.reverse().map((m) => ({ role: m.direction === "in" ? ("user" as const) : ("assistant" as const), content: m.text ?? `[${m.type}]` }));
+  // The message being answered goes last, even if a reply to an earlier one was sent after it arrived.
+  const turns = [...history.reverse(), current].map((m) => ({ role: m.direction === "in" ? ("user" as const) : ("assistant" as const), content: m.text ?? `[${m.type}]` }));
   if (hint) turns.push({ role: "user", content: `(system note, not from the customer) ${hint}` });
 
   let raw = "";
@@ -161,7 +181,8 @@ async function aiTurn(number: WhatsappNumber, contact: WhatsappContact, current:
     const res = await getClient().chat.completions.create({
       model: env.WHATSAPP_MODEL,
       temperature: 0.3,
-      max_tokens: 300,
+      // Room for the JSON around a reply in Telugu or Hindi, which uses far more tokens than English.
+      max_tokens: 700,
       response_format: { type: "json_object" },
       messages: [{ role: "system", content: system }, ...turns],
     });

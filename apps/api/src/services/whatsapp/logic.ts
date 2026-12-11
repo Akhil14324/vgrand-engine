@@ -271,7 +271,10 @@ export interface AiTurn {
   loanCheck: boolean;
 }
 
-/** The model must answer in JSON; anything else is treated as a plain reply. */
+/**
+ * The model must answer in JSON; plain text is treated as the reply. Broken or cut-off JSON gives
+ * no reply (the bot then hands over), so the customer never receives code.
+ */
 export function parseAiReply(raw: string): AiTurn {
   const empty: AiTurn = { reply: "", fields: {}, handoff: false, stage: null, loanCheck: false };
   try {
@@ -283,8 +286,26 @@ export function parseAiReply(raw: string): AiTurn {
     const stage = ["engaged", "qualified", "site_visit"].includes(j.stage) ? j.stage : null;
     return { reply: typeof j.reply === "string" ? j.reply.trim() : "", fields, handoff: j.handoff === true, stage, loanCheck: j.loanCheck === true };
   } catch {
-    return { ...empty, reply: raw.trim() };
+    const text = raw.trim();
+    return /^(\{|\[|```)/.test(text) ? empty : { ...empty, reply: text };
   }
+}
+
+/** Runs tasks with the same key one after another, so one chat is never answered twice at once. */
+export function serialByKey() {
+  const tails = new Map<string, Promise<unknown>>();
+  return function run<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const next = (tails.get(key) ?? Promise.resolve()).then(task, task);
+    const tail = next.then(
+      () => {},
+      () => {},
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return next;
+  };
 }
 
 const STAGE_RANK: Record<string, number> = { new: 0, engaged: 1, qualified: 2, site_visit: 3, won: 4, lost: 4 };

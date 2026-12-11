@@ -79,6 +79,8 @@ describe("whatsapp logic", () => {
     const r = parseAiReply('{"reply":"Hello","fields":{"budget":"80L","Bad Key":"x"},"handoff":true,"stage":"qualified"}');
     expect(r).toEqual({ reply: "Hello", fields: { budget: "80L" }, handoff: true, stage: "qualified", loanCheck: false });
     expect(parseAiReply("plain text").reply).toBe("plain text");
+    expect(parseAiReply('{"reply":"We have 2 and 3 BHK fl').reply).toBe("");
+    expect(parseAiReply('```json {"reply":"x"}```').reply).toBe("");
     expect(advanceStage("qualified", "engaged")).toBe("qualified");
     expect(advanceStage("new", "qualified")).toBe("qualified");
     expect(advanceStage("won", "qualified")).toBe("won");
