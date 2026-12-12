@@ -94,6 +94,17 @@ model Brand {
 
   @@index([userId])
   @@index([workspaceId])
+
+  // Agent team (autonomous multi-agent module)
+  agentSettings       AgentSettings?
+  agentCampaigns      AgentCampaign[]
+  agentTasks          AgentTask[]
+  agentMessages       AgentMessage[]
+  agentApprovals      AgentApproval[]
+  agentMemories       AgentMemory[]
+  agentUsage          AgentUsage[]
+  agentCache          AgentCache[]
+  agentAudit          AgentAudit[]
 }
 
 model BrandAsset {
@@ -2092,4 +2103,289 @@ model ReviewSubmission {
 
   @@index([locationId, createdAt(sort: Desc)])
   @@index([locationId, outcome, status])
+}
+
+model AgentSettings {
+  brandId        String   @id
+  brand          Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// manual | semi | autonomous
+  mode           String   @default("semi")
+  /// Global pause: no task of this business runs while true.
+  paused         Boolean  @default(false)
+  /// AI spend caps (USD). 0 = no AI spend allowed.
+  dailyLimitUsd  Float    @default(2)
+  monthlyLimitUsd Float   @default(30)
+  campaignLimitUsd Float  @default(3)
+  disabledAgents String[]
+  /// { publish, email, spend, maxSpendPerActionUsd }
+  authorizations Json     @default("{}")
+  /// { [agentId]: { instructions?, maxTokens? } }
+  agentConfig    Json     @default("{}")
+  /// automatic | manual | hybrid (an agent may override it in agentConfig[agent].memory.mode)
+  memoryMode     String   @default("hybrid")
+  /// { maxContextTokens, staleAfterDays, autoSaveKinds, sessionHours, redactPersonal }
+  memoryPolicy   Json     @default("{}")
+  updatedBy      String?
+  updatedAt      DateTime @updatedAt
+}
+
+model AgentCampaign {
+  id           String         @id @default(uuid())
+  brandId      String
+  brand        Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  userId       String
+  objective    String         @db.Text
+  mode         String         @default("semi")
+  /// planning | running | waiting | monitoring | paused | completed | failed | stopped
+  status       String         @default("planning")
+  pauseReason  String?
+  selected     String[]
+  reasons      Json           @default("{}")
+  /// Shared campaign context every agent reads: brief, KPIs, answers to clarifications.
+  context      Json           @default("{}")
+  budgetUsd    Float          @default(0)
+  spentUsd     Float          @default(0)
+  summary      String?        @db.Text
+  requestKey   String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  finishedAt   DateTime?
+  tasks        AgentTask[]
+  messages     AgentMessage[]
+  approvals    AgentApproval[]
+
+  @@unique([brandId, requestKey])
+  @@index([brandId, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+model AgentTask {
+  id          String         @id @default(uuid())
+  brandId     String
+  brand       Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  campaignId  String?
+  campaign    AgentCampaign? @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  agentId     String
+  /// Workflow node key ("strategix", "mailflow:send") or a generated key for delegated/manual tasks.
+  key         String?
+  title       String
+  instruction String         @default("") @db.Text
+  /// pending | ready | running | waiting | completed | failed | skipped | cancelled
+  status      String         @default("pending")
+  dependsOn   String[]
+  parentId    String?
+  depth       Int            @default(0)
+  phase       String         @default("work")
+  /// Per-task state: inbox of agent replies, approved flag, resume count, question.
+  state       Json           @default("{}")
+  output      Json?
+  summary     String?        @db.Text
+  error       String?        @db.Text
+  waitingFor  String?
+  attempts    Int            @default(0)
+  maxAttempts Int            @default(3)
+  lockedBy    String?
+  lockedUntil DateTime?
+  runAt       DateTime       @default(now())
+  costUsd     Float          @default(0)
+  dedupeKey   String
+  createdAt   DateTime       @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([brandId, dedupeKey])
+  @@index([status, runAt])
+  @@index([campaignId, status])
+  @@index([brandId, agentId, createdAt(sort: Desc)])
+}
+
+model AgentMessage {
+  id         String         @id @default(uuid())
+  brandId    String
+  brand      Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  campaignId String?
+  campaign   AgentCampaign? @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  taskId     String?
+  fromAgent  String
+  toAgent    String
+  /// delegate | request | response | clarify | handoff | note | system
+  kind       String
+  subject    String
+  body       Json           @default("{}")
+  createdAt  DateTime       @default(now())
+
+  @@index([brandId, createdAt(sort: Desc)])
+  @@index([campaignId, createdAt])
+}
+
+model AgentApproval {
+  id               String         @id @default(uuid())
+  brandId          String
+  brand            Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  campaignId       String?
+  campaign         AgentCampaign? @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  taskId           String?
+  agentId          String
+  /// spend | publish | email | sensitive | irreversible
+  actionType       String
+  summary          String         @db.Text
+  payload          Json           @default("{}")
+  estimatedCostUsd Float          @default(0)
+  /// pending | approved | rejected
+  status           String         @default("pending")
+  decidedBy        String?
+  decisionNote     String?
+  decidedAt        DateTime?
+  createdAt        DateTime       @default(now())
+
+  @@index([brandId, status, createdAt(sort: Desc)])
+  @@index([taskId])
+}
+
+/// Shared agent memory. One row per memory; every row belongs to ONE business (brandId) and
+/// is never visible outside it. scope: global | business | campaign | agent | session.
+model AgentMemory {
+  id             String   @id @default(uuid())
+  brandId        String
+  brand          Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// Permission kind (what agents read by default); category is the user-facing grouping.
+  kind           String
+  key            String
+  title          String
+  content        String   @db.Text
+  scope          String   @default("business")
+  category       String   @default("business_info")
+  /// user | agent | import | system
+  source         String   @default("agent")
+  /// Task or import that produced it.
+  sourceRef      String?
+  sourceAgent    String?
+  campaignId     String?
+  /// Owner agent, for scope = agent.
+  agentId        String?
+  /// Person who created it / last edited it (user id).
+  createdBy      String?
+  updatedBy      String?
+  /// Agents explicitly granted access; empty = default rules.
+  assigned       String[] @default([])
+  /// Agents that may never read it.
+  denied         String[] @default([])
+  enabled        Boolean  @default(true)
+  pinned         Boolean  @default(false)
+  /// active | pending (a suggestion waiting for the owner)
+  status         String   @default("active")
+  /// For a pending suggestion that would replace this memory.
+  proposalFor    String?
+  conflictWith   String?
+  conflictReason String?
+  approvedAt     DateTime?
+  approvedBy     String?
+  expiresAt      DateTime?
+  version        Int      @default(1)
+  /// Extractive summary of long content, used instead of the full text in prompts.
+  summary        String?  @db.Text
+  contentHash    String   @default("")
+  /// Embedding vector (plain array: no extension needed); null until computed.
+  embedding      Float[]  @default([])
+  embeddingModel String?
+  useCount       Int      @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  versions       AgentMemoryVersion[]
+  uses           AgentMemoryUse[]
+
+  @@unique([brandId, kind, key])
+  @@index([brandId, kind, updatedAt(sort: Desc)])
+  @@index([brandId, scope, status, enabled])
+  @@index([brandId, contentHash])
+  @@index([brandId, agentId])
+  @@index([expiresAt])
+}
+
+/// Every change to a memory, so edits can be reviewed and restored.
+model AgentMemoryVersion {
+  id            String      @id @default(uuid())
+  memoryId      String
+  memory        AgentMemory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  brandId       String
+  version       Int
+  title         String
+  content       String      @db.Text
+  category      String
+  /// create | edit | auto_update | restore | approve | share | import
+  changeType    String
+  /// user id, agent id or "system"
+  changedBy     String?
+  changedByType String
+  note          String?
+  createdAt     DateTime    @default(now())
+
+  @@unique([memoryId, version])
+  @@index([brandId, createdAt(sort: Desc)])
+}
+
+/// Which memories an agent read for which task.
+model AgentMemoryUse {
+  id         String      @id @default(uuid())
+  memoryId   String
+  memory     AgentMemory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  brandId    String
+  taskId     String?
+  agentId    String
+  campaignId String?
+  score      Float       @default(0)
+  createdAt  DateTime    @default(now())
+
+  @@index([taskId])
+  @@index([memoryId, createdAt(sort: Desc)])
+  @@index([brandId, createdAt(sort: Desc)])
+}
+
+model AgentUsage {
+  id         String   @id @default(uuid())
+  brandId    String
+  brand      Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  campaignId String?
+  taskId     String?
+  agentId    String
+  model      String
+  tokensIn   Int      @default(0)
+  tokensOut  Int      @default(0)
+  costUsd    Float    @default(0)
+  cached     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([brandId, createdAt(sort: Desc)])
+  @@index([campaignId])
+}
+
+model AgentCache {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  cacheKey  String
+  agentId   String
+  value     Json
+  expiresAt DateTime
+  hits      Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, cacheKey])
+  @@index([expiresAt])
+}
+
+model AgentAudit {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  userId    String?
+  /// e.g. settings.update, campaign.start, approval.approve, stop_all
+  action    String
+  target    String?
+  detail    Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt(sort: Desc)])
 }
