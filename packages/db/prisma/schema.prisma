@@ -421,6 +421,7 @@ model SocialAccount {
   igRules           IgAutomationRule[]
   igEvents          IgAutomationEvent[]
   crmRoute          CrmInstagramRoute?
+  postingTracker    PostingTracker?
 
   @@unique([workspaceId, userId, platform, externalAccountId])
   @@index([userId])
@@ -2092,4 +2093,18 @@ model ReviewSubmission {
 
   @@index([locationId, createdAt(sort: Desc)])
   @@index([locationId, outcome, status])
+}
+
+/// Daily posting tracker for one Instagram account (Social Calendar). Days are India-time YYYY-MM-DD.
+model PostingTracker {
+  id           String        @id @default(uuid())
+  accountId    String        @unique
+  account      SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  enabled      Boolean       @default(true)
+  nudgeHour    Int           @default(18)
+  startedOn    String
+  lastNudgeOn  String?
+  lastMissedOn String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
 }

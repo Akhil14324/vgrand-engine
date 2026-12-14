@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { minScheduleValue } from "@/components/social-share";
+import { PostingWeek } from "@/components/posting-week";
 import {
   DayOptions,
   FillDialog,
@@ -442,6 +443,8 @@ function CalendarContent() {
         </div>
         <NotificationBell />
       </header>
+
+      <PostingWeek />
 
       {proposedByPlan.map(([planId, n]) => (
         <div
