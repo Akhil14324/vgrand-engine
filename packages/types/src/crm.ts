@@ -24,6 +24,9 @@ export type CrmDue = (typeof CRM_DUE)[number];
 
 export const CRM_MAX_IMPORT = 5000;
 
+export const CRM_PRIORITIES = ["high", "medium", "low"] as const;
+export type CrmPriority = (typeof CRM_PRIORITIES)[number];
+
 const day = z.string().date("Use a real date as YYYY-MM-DD");
 const name = z.string().trim().max(120);
 const phone = z.string().trim().max(30);
@@ -142,6 +145,12 @@ export const crmLeadUpdateSchema = z.object({
   fields: fields.optional(),
   /** Values of the team's own columns, by column key; same rules as fields. */
   custom: z.record(z.string(), z.string().trim().max(500)).optional(),
+  email: z.string().trim().max(200).optional(),
+  company: z.string().trim().max(120).optional(),
+  priority: z.enum(CRM_PRIORITIES).nullable().optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  source: z.enum(CRM_SOURCES).optional(),
+  lastContactedOn: day.nullable().optional(),
 });
 export type CrmLeadUpdateInput = z.infer<typeof crmLeadUpdateSchema>;
 
@@ -192,7 +201,18 @@ export interface CrmLeadDto {
   sourceCode: string | null;
   /** 0-100 lead score. */
   score: number | null;
+  /** Readable id, shown as "L-<number>". */
+  number: number;
+  email: string | null;
+  company: string | null;
+  priority: CrmPriority | null;
+  tags: string[];
+  /** ISO time the team last reached the person, or null. */
+  lastContactedAt: string | null;
+  /** ISO time, or null while the lead is active. */
+  archivedAt: string | null;
   createdAt: string;
+  updatedAt: string;
   lastActivityAt: string;
 }
 

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import IORedis from "ioredis";
-import type { GenerationEvent, NotificationStreamEvent } from "@catgpt/types";
+import type { CrmStreamEvent, GenerationEvent, NotificationStreamEvent } from "@catgpt/types";
 import { env } from "../env.js";
 
 /**
@@ -123,4 +123,15 @@ export function subscribeUserEvents(
   handler: (evt: NotificationStreamEvent) => void,
 ): () => void {
   return subscribe(userChannel(userId), handler);
+}
+
+/** Per-brand CRM channel: streams subscribe only after the brand's access check. */
+const crmChannel = (brandId: string) => `catgpt:crm:${brandId}`;
+
+export function publishCrmEvent(brandId: string, evt: CrmStreamEvent): void {
+  publish(crmChannel(brandId), evt);
+}
+
+export function subscribeCrmEvents(brandId: string, handler: (evt: CrmStreamEvent) => void): () => void {
+  return subscribe(crmChannel(brandId), handler);
 }

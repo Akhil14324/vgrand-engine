@@ -66,16 +66,28 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
   }
 
   const stage = mode === "manual" ? contact.stage : advanceStage(lead.stage, contact.stage);
+  // An archived lead who is back in touch belongs in the lists again.
+  const restore = !!lead.archivedAt && !!contact.lastMessageAt && contact.lastMessageAt > lead.archivedAt;
   const updated = await prisma.crmLead.update({
     where: { id: lead.id },
     data: {
+      ...(restore ? { archivedAt: null } : {}),
       stage,
       name: lead.name || contact.name || null,
       fields: { ...cleanFields(lead.fields), ...fields },
       lastActivityAt: later(lead.lastActivityAt, contact.lastMessageAt),
       ...(lead.sourceCode ? {} : contact.sourceCode ? { sourceCode: contact.sourceCode } : {}),
       ...(contact.score != null ? { score: contact.score } : {}),
-      ...(stage !== lead.stage ? { activities: { create: { kind: "stage", text: `Stage: ${stageLabel(lead.stage)} → ${stageLabel(stage)}`, userId } } } : {}),
+      ...(stage !== lead.stage || restore
+        ? {
+            activities: {
+              create: [
+                ...(restore ? [{ kind: "restore", text: "Restored from the archive: wrote on WhatsApp again", userId: null }] : []),
+                ...(stage !== lead.stage ? [{ kind: "stage", text: `Stage: ${stageLabel(lead.stage)} → ${stageLabel(stage)}`, userId }] : []),
+              ],
+            },
+          }
+        : {}),
     },
   });
   await writeBackToWhatsapp(updated);

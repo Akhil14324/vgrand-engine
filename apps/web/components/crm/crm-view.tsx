@@ -1,10 +1,10 @@
 "use client";
 
 import { NotificationBell } from "@/components/notifications/notification-bell";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Download, FileSpreadsheet, Instagram, LayoutList, Plus, Table2, Upload } from "lucide-react";
+import { ArrowLeft, Download, FileSpreadsheet, Grid3x3, Instagram, LayoutList, Plus, Table2, Upload, Users } from "lucide-react";
 import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { LeadDetail } from "./lead-detail";
 import { LeadTable } from "./lead-table";
 import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
 import { SiteVisits } from "./site-visits";
+import { SheetsView } from "./sheets/sheets-view";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
 const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", page: 1 };
@@ -34,7 +35,33 @@ const savedView = (): View => {
   }
 };
 
+/** The CRM's two interfaces over the same leads: the CRM View and the spreadsheet-style Sheets View. */
+type Mode = "crm" | "sheets";
+const MODE_KEY = "crm-mode";
+const savedMode = (): Mode => {
+  try {
+    return localStorage.getItem(MODE_KEY) === "sheets" ? "sheets" : "crm";
+  } catch {
+    return "crm";
+  }
+};
+
 export function CrmView() {
+  const params = useSearchParams();
+  // Read after mount: the server render has no localStorage.
+  const [mode, setModeState] = useState<Mode>("crm");
+  useEffect(() => {
+    const asked = params.get("mode");
+    setModeState(asked === "sheets" || asked === "crm" ? asked : savedMode());
+  }, [params]);
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    try {
+      localStorage.setItem(MODE_KEY, m);
+    } catch {
+      /* private mode: the choice just isn't remembered */
+    }
+  };
   return (
     <RequireAuth>
       <div className="app-safe-screen flex flex-col">
@@ -46,43 +73,80 @@ export function CrmView() {
           </Button>
           <div className="min-w-0 flex-1">
             <h1 className="font-display text-lg font-semibold leading-tight tracking-tight">CRM</h1>
-            <p className="truncate text-xs text-muted-foreground">Every lead, who owns it, and when to follow up</p>
+            <p className="hidden truncate text-xs text-muted-foreground sm:block">Every lead, who owns it, and when to follow up</p>
+          </div>
+          {/* Keyed by mode: the hand-drawn fill of a Button is drawn once, so a switched button is remounted to redraw. */}
+          <div className="flex shrink-0 overflow-hidden rounded-md border" role="tablist" aria-label="CRM interface">
+            <Button key={`crm-${mode}`} size="sm" variant={mode === "crm" ? "default" : "ghost"} className="rounded-none" role="tab" aria-selected={mode === "crm"} onClick={() => setMode("crm")}>
+              <Users className="size-4" /> <span className="hidden sm:inline">CRM View</span><span className="sm:hidden">CRM</span>
+            </Button>
+            <Button key={`sheets-${mode}`} size="sm" variant={mode === "sheets" ? "default" : "ghost"} className="rounded-none" role="tab" aria-selected={mode === "sheets"} onClick={() => setMode("sheets")}>
+              <Grid3x3 className="size-4" /> <span className="hidden sm:inline">Sheets View</span><span className="sm:hidden">Sheets</span>
+            </Button>
           </div>
           <NotificationBell />
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">
-            <Body />
-          </div>
-        </main>
+        <Body mode={mode} />
       </div>
     </RequireAuth>
   );
 }
 
-function Body() {
+function Body({ mode }: { mode: Mode }) {
   const brands = useBrands();
   const params = useSearchParams();
   const [pick, setPick] = useState<string | null>(params.get("brand"));
-  if (brands.isLoading) return <Skeleton className="h-40 w-full" />;
-  if (brands.isError) return <Card className="p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>;
+  // The open lead is shared by both interfaces.
+  const [sel, setSel] = useState<string | null>(params.get("brand") ? params.get("lead") : null);
+  // Each interface stays mounted once opened, so switching keeps its filters, scroll and unsaved cells.
+  const [sheetsOpened, setSheetsOpened] = useState(false);
+  useEffect(() => {
+    if (mode === "sheets") setSheetsOpened(true);
+  }, [mode]);
+
+  const shell = (children: React.ReactNode) => (
+    <main className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">{children}</div>
+    </main>
+  );
+  if (brands.isLoading) return shell(<Skeleton className="h-40 w-full" />);
+  if (brands.isError) return shell(<Card className="p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>);
   const list = brands.data ?? [];
   const brand = list.find((b) => b.id === pick) ?? list[0];
-  if (!brand) return <Card className="p-6 text-sm">Leads belong to a brand. <Link className="underline" href="/brand">Create a brand</Link> first.</Card>;
+  if (!brand) return shell(<Card className="p-6 text-sm">Leads belong to a brand. <Link className="underline" href="/brand">Create a brand</Link> first.</Card>);
+  const picker = (compact: boolean) => (
+    <Select
+      className={compact ? "h-8 w-auto max-w-44 text-xs" : "w-auto min-w-56"}
+      value={brand.id}
+      onChange={(e) => {
+        setPick(e.target.value);
+        setSel(null);
+      }}
+      aria-label="Brand"
+    >
+      {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+    </Select>
+  );
   return (
     <>
-      <Select className="w-auto min-w-56" value={brand.id} onChange={(e) => setPick(e.target.value)} aria-label="Brand">
-        {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-      </Select>
-      {/* Keyed so filters and the open lead reset when the brand changes. */}
-      <Leads key={brand.id} brandId={brand.id} brandName={brand.name} initialLead={brand.id === params.get("brand") ? params.get("lead") : null} />
+      <main className={cn("min-h-0 flex-1 overflow-y-auto", mode !== "crm" && "hidden")}>
+        <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">
+          {picker(false)}
+          {/* Keyed so filters reset when the brand changes. */}
+          <Leads key={brand.id} brandId={brand.id} brandName={brand.name} sel={sel} setSel={setSel} />
+        </div>
+      </main>
+      {sheetsOpened && (
+        <main className={cn("min-h-0 flex-1 overflow-hidden", mode !== "sheets" && "hidden")}>
+          <SheetsView key={brand.id} brandId={brand.id} brandName={brand.name} brandPicker={picker(true)} selected={sel} onSelect={setSel} />
+        </main>
+      )}
     </>
   );
 }
 
-function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName: string; initialLead: string | null }) {
+function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName: string; sel: string | null; setSel: (id: string | null) => void }) {
   const [f, setF] = useState(NO_FILTERS);
-  const [sel, setSel] = useState<string | null>(initialLead);
   const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const exporter = useExportLeads();
