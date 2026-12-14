@@ -1,5 +1,6 @@
-import { AgentsView } from "@/components/agents/agents-view";
+import { redirect } from "next/navigation";
 
+/** The Agent Team now lives inside the Marketing Agents module. Old links land on its Agents tab. */
 export default function AgentsPage() {
-  return <AgentsView />;
+  redirect("/marketing-agents");
 }

@@ -1151,6 +1151,7 @@ export * from "./crm";
 export * from "./agent-memory";
 export * from "./agent-profiles";
 export * from "./agents";
+export * from "./agent-results";
 export * from "./marketing-agents";
 export * from "./ig-performance";
 export * from "./lead-funnel";

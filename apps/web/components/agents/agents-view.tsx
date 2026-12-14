@@ -1,117 +1,31 @@
 "use client";
 
-import { memo, useDeferredValue, useMemo, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Brain, Loader2, OctagonX, Pause, Play, Search, Settings2, Square } from "lucide-react";
+import { memo, useDeferredValue, useMemo, useState, type ReactNode } from "react";
+import { Brain, Loader2, Pause, Play, Search, Settings2, Square } from "lucide-react";
 import { AGENT_CATEGORIES, MODE_LABELS, type AgentCategory, type AgentStateDto, type AgentsOverviewDto, type CampaignDetailDto, type CampaignDto, type TaskDto } from "@catgpt/types";
-import { RequireAuth } from "@/components/require-auth";
-import { NotificationBell } from "@/components/notifications/notification-bell";
-import { useActiveBusiness } from "@/lib/bcamp-hooks";
-import {
-  useAgentsOverview, useAnswerTask, useCampaign, useCampaignAction, useGlobalControl, useRetryTask, useStartCampaign, useUpdateSettings,
-} from "@/lib/agents-hooks";
+import { useAnswerTask, useCampaign, useCampaignAction, useRetryTask, useStartCampaign, useUpdateSettings } from "@/lib/agents-hooks";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
 import { AgentDetail } from "./agent-detail";
-import { MemoryManager } from "./memory-manager";
 import { useMemoryUsed } from "@/lib/agent-memory-hooks";
-import { ActivityPanel, ApprovalCard, ApprovalsPanel, ICONS, SettingsPanel, StatusDot, WorkflowGraph, agentName, errMsg, money } from "./agents-panels";
+import { ICONS, StatusDot, WorkflowGraph, agentName, errMsg, money } from "./agents-panels";
 
-export function AgentsView() {
-  return (
-    <RequireAuth>
-      <Shell />
-    </RequireAuth>
-  );
-}
-
-function Shell() {
-  const { brands, isLoading, brand, setBrandId } = useActiveBusiness();
-  const q = useAgentsOverview(brand?.id ?? null);
-  const global = useGlobalControl();
-  const [tab, setTab] = useState("agents");
-  const [campaignId, setCampaignId] = useState<string | null>(null);
-  const data = q.data;
-  const paused = data?.settings.paused ?? false;
-  const pending = data?.pendingApprovals.length ?? 0;
-
-  return (
-    <div className="app-safe-screen flex flex-col">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5 sm:px-4">
-        <Button variant="ghost" size="icon" asChild>
-          <Link href="/" aria-label="Back to studio"><ArrowLeft /></Link>
-        </Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate font-display text-xl font-medium leading-tight tracking-[-0.02em] sm:text-2xl">Agent Team</h1>
-          <p className="hand truncate text-lg leading-none text-lavd">{data ? `${MODE_LABELS[data.settings.mode].label} · ${data.agents.filter((a) => a.enabled).length} of ${data.agents.length} agents on` : "Your AI marketing team"}</p>
-        </div>
-        {brands && brands.length > 1 && brand && (
-          <Select aria-label="Business" value={brand.id} onChange={(e) => { setBrandId(e.target.value); setCampaignId(null); }} className="h-9 w-auto max-w-[45%] text-sm">
-            {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </Select>
-        )}
-        <div className="flex items-center gap-1.5">
-          <Button size="sm" variant={paused ? "default" : "outline"} disabled={global.isPending} onClick={() => global.mutate(paused ? "resume" : "pause", { onSuccess: () => toast.info(paused ? "Agents resumed" : "All agents paused. Running steps finish, nothing new starts."), onError: (e) => toast.error(errMsg(e)) })}>
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}<span className="hidden sm:inline">{paused ? "Resume all" : "Pause all"}</span><span className="sr-only sm:hidden">{paused ? "Resume all" : "Pause all"}</span>
-          </Button>
-          <Button size="sm" variant="destructive" disabled={global.isPending} onClick={() => { if (window.confirm("Stop everything? Active campaigns are cancelled and pending approvals rejected. Finished work is kept.")) global.mutate("stop", { onSuccess: () => toast.info("All campaigns stopped"), onError: (e) => toast.error(errMsg(e)) }); }}>
-            <OctagonX className="h-3.5 w-3.5" /><span className="hidden sm:inline">Stop all</span><span className="sr-only sm:hidden">Stop all</span>
-          </Button>
-          <NotificationBell />
-        </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-6xl flex-1 px-3 py-4 sm:px-4">
-        {paused && <p role="status" className="mb-3 rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm">Agents are paused. Nothing new will start until you resume.</p>}
-        {isLoading || (brand && q.isLoading) ? (
-          <Skeleton className="h-64 w-full" />
-        ) : !brand ? (
-          <p className="text-sm text-muted-foreground">Create a business on the <Link className="underline" href="/brand">Brand page</Link> first. Agents work for one business at a time.</p>
-        ) : q.error || !data ? (
-          <p className="text-sm text-destructive">{errMsg(q.error)}</p>
-        ) : (
-          <Tabs value={tab} onValueChange={setTab}>
-            <div className="-mx-1 overflow-x-auto px-1">
-              <TabsList className="flex w-max gap-1">
-                <TabsTrigger value="agents">Agents</TabsTrigger>
-                <TabsTrigger value="campaigns">Campaigns</TabsTrigger>
-                <TabsTrigger value="approvals">Approvals{pending > 0 ? ` (${pending})` : ""}</TabsTrigger>
-                <TabsTrigger value="activity">Activity</TabsTrigger>
-                <TabsTrigger value="memory">Memory{data.pendingMemory > 0 ? ` (${data.pendingMemory} to review)` : ""}</TabsTrigger>
-                <TabsTrigger value="settings">Settings</TabsTrigger>
-              </TabsList>
-            </div>
-            {pending > 0 && tab !== "approvals" && (
-              <div className="mt-3 space-y-2" aria-label="Pending approvals">
-                {data.pendingApprovals.slice(0, 2).map((a) => <ApprovalCard key={a.id} a={a} brandId={brand.id} canManage={data.settings.canManage} />)}
-                {pending > 2 && <button className="text-xs text-lavd underline" onClick={() => setTab("approvals")}>{pending - 2} more waiting</button>}
-              </div>
-            )}
-            <TabsContent value="agents" className="mt-4"><AgentsTab data={data} brandId={brand.id} onOpenCampaign={(id) => { setCampaignId(id); setTab("campaigns"); }} /></TabsContent>
-            <TabsContent value="campaigns" className="mt-4"><CampaignsTab data={data} brandId={brand.id} selected={campaignId} onSelect={setCampaignId} /></TabsContent>
-            <TabsContent value="approvals" className="mt-4"><ApprovalsPanel data={data} brandId={brand.id} /></TabsContent>
-            <TabsContent value="activity" className="mt-4"><ActivityPanel brandId={brand.id} agents={data.agents} /></TabsContent>
-            <TabsContent value="memory" className="mt-4"><MemoryManager brandId={brand.id} canManage={data.settings.canManage} campaigns={data.campaigns} /></TabsContent>
-            <TabsContent value="settings" className="mt-4"><SettingsPanel data={data} brandId={brand.id} /></TabsContent>
-          </Tabs>
-        )}
-      </main>
-    </div>
-  );
-}
+/*
+ * Panels of the Agent Team (25 orchestrated agents). They are rendered inside
+ * the single Marketing Agents module (components/marketing-agents/agents-view.tsx),
+ * which owns the header, business picker, global pause/stop and tab routing.
+ */
 
 /* ----------------------------------- agents --------------------------------- */
 
-function AgentsTab({ data, brandId, onOpenCampaign }: { data: AgentsOverviewDto; brandId: string; onOpenCampaign: (id: string) => void }) {
+export function AgentsTab({ data, brandId, onOpenCampaign, advisors }: { data: AgentsOverviewDto; brandId: string; onOpenCampaign: (id: string) => void; advisors?: ReactNode }) {
   const [objective, setObjective] = useState("");
   const [search, setSearch] = useState("");
   const [cat, setCat] = useState<AgentCategory | "All">("All");
@@ -160,6 +74,9 @@ function AgentsTab({ data, brandId, onOpenCampaign }: { data: AgentsOverviewDto;
         </div>
       </div>
 
+      {advisors}
+
+      <h2 className="text-sm font-medium">Agent Team <span className="font-normal text-muted-foreground">· coordinated by Nexus AI</span></h2>
       <ul className="grid gap-2 md:grid-cols-2">
         {list.map((a) => <AgentRow key={a.id} a={a} canManage={data.settings.canManage} brandId={brandId} disabledAgents={data.settings.disabledAgents} onOpen={setOpen} />)}
         {list.length === 0 && <li className="text-sm text-muted-foreground">No agent matches.</li>}
@@ -197,7 +114,7 @@ const AgentRow = memo(function AgentRow({ a, canManage, brandId, disabledAgents,
 
 const CAMPAIGN_BADGE: Record<string, string> = { running: "Running", planning: "Planning", waiting: "Needs you", monitoring: "Monitoring results", paused: "Paused", completed: "Completed", failed: "Failed", stopped: "Stopped" };
 
-function CampaignsTab({ data, brandId, selected, onSelect }: { data: AgentsOverviewDto; brandId: string; selected: string | null; onSelect: (id: string | null) => void }) {
+export function CampaignsTab({ data, brandId, selected, onSelect }: { data: AgentsOverviewDto; brandId: string; selected: string | null; onSelect: (id: string | null) => void }) {
   const id = selected ?? data.campaigns[0]?.id ?? null;
   const sel = data.campaigns.find((c) => c.id === id);
   const live = !!sel && ["running", "planning", "waiting", "monitoring"].includes(sel.status);

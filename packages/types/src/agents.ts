@@ -900,6 +900,20 @@ export function checkBudget(state: BudgetState, estimateUsd: number): BudgetVerd
   return { ok: true };
 }
 
+/** Message prefixes of `checkBudget` refusals, used to find tasks held back by a limit. */
+export const BUDGET_ERROR_PREFIXES = ["Daily AI limit", "Monthly AI limit", "Campaign limit"] as const;
+
+/**
+ * When a task held back by a spending limit may try again: the next UTC day
+ * for the daily limit, the next UTC month for the monthly one, an hour
+ * otherwise. Raising the limit in Settings re-queues it sooner.
+ */
+export function budgetRetryAt(scope: "day" | "month" | "campaign", now: Date): Date {
+  if (scope === "day") return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  if (scope === "month") return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return new Date(now.getTime() + 3_600_000);
+}
+
 /** Deterministic channel split used by Budget AI (no model call). */
 export function allocateBudget(totalUsd: number, channels: string[]): { channel: string; usd: number; pct: number }[] {
   if (totalUsd <= 0 || channels.length === 0) return [];

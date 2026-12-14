@@ -18,6 +18,8 @@ import { Prisma, prisma, type AgentTask, type AgentCampaign } from "@catgpt/db";
 import {
   AGENT_CATALOG,
   AGENT_LIMITS,
+  BUDGET_ERROR_PREFIXES,
+  budgetRetryAt,
   agentSettingsPatchSchema,
   approvalPolicy,
   authorizationsSchema,
@@ -68,6 +70,7 @@ import {
   storeAgentMemories,
   sweepMemory,
 } from "./memory.js";
+import { chatTeamBlock } from "./bridge.js";
 import { integrationStatus, mediaStatus } from "./integrations.js";
 import { runnerFor, type RunCtx, type RunResult } from "./runners.js";
 
@@ -171,6 +174,9 @@ export async function assignTask(userId: string, brandId: string, agentId: strin
 }
 
 /* --------------------------------- the loop --------------------------------- */
+
+/** Days after a campaign starts when its results are re-measured (Instagram day-7 insights). */
+const RESULTS_REVIEW_DAYS = 8;
 
 let ticking = false;
 let inflight = 0;
@@ -298,6 +304,35 @@ async function refreshCampaign(c: AgentCampaign, tasks: AgentTask[], now: Date) 
     where: { id: c.id },
     data: { status: next, ...(next === "completed" || next === "failed" ? { finishedAt: now, summary: wrap?.summary ?? null } : {}) },
   });
+  if (next === "completed") await queueResultsReview(c, tasks, now).catch((e) => console.error("[agents] results review not queued:", e));
+}
+
+/**
+ * Instagram insights mature at day 7, after the campaign itself has finished.
+ * One follow-up Insight AI task re-measures then and saves learnings for the
+ * next campaign. Unique dedupe key, so it is queued once per campaign.
+ */
+async function queueResultsReview(c: AgentCampaign, tasks: AgentTask[], now: Date) {
+  const insightDone = tasks.some((t) => t.agentId === "insight" && t.status === "completed");
+  const social = tasks.find((t) => t.agentId === "socialsync" && t.status === "completed");
+  const postIds = ((social?.output as { scheduled?: { postId?: string }[] } | null)?.scheduled ?? []).map((s) => s.postId).filter((x): x is string => typeof x === "string");
+  if (!insightDone || postIds.length === 0) return;
+  const runAt = new Date(Math.max(c.createdAt.getTime() + RESULTS_REVIEW_DAYS * 86_400_000, now.getTime() + 3_600_000));
+  await prisma.agentTask.createMany({
+    data: [{
+      brandId: c.brandId,
+      campaignId: null,
+      agentId: "insight",
+      key: null,
+      title: `Day-7 results review: ${c.objective.slice(0, 80)}`,
+      instruction: `Re-measure the published posts of the campaign "${c.objective.slice(0, 300)}" with day-7 Instagram insights and CRM leads, and record learnings for the next campaign.`,
+      dedupeKey: `${c.id}:results-review`,
+      maxAttempts: 2,
+      runAt,
+      state: json({ followUpOf: c.id, postIds }),
+    }],
+    skipDuplicates: true,
+  });
 }
 
 /* ------------------------------- running a task ------------------------------ */
@@ -306,7 +341,7 @@ async function buildCtx(t: AgentTask, campaign: AgentCampaign | null): Promise<R
   const settings = await loadSettings(t.brandId);
   const meta = effectiveMeta(getAgentMeta(t.agentId)!, settings.agentConfig[t.agentId]);
   const st = asState(t);
-  const biz = await loadBusinessText(t.brandId);
+  const [biz, team] = await Promise.all([loadBusinessText(t.brandId), chatTeamBlock(t.brandId).catch(() => "")]);
   const depIds = [...new Set([...t.dependsOn, ...((st.inheritDeps as string[]) ?? [])])];
   const deps = depIds.length ? await prisma.agentTask.findMany({ where: { id: { in: depIds }, status: "completed" } }) : [];
   const upstream: Record<string, Record<string, any>> = {};
@@ -318,7 +353,8 @@ async function buildCtx(t: AgentTask, campaign: AgentCampaign | null): Promise<R
     brandId: t.brandId,
     brandName: biz.name,
     workspaceId: biz.workspaceId,
-    business: biz.text,
+    // The chat team's owner rules, confirmed learnings and approved plan apply to every agent.
+    business: team ? `${biz.text}\n${team}` : biz.text,
     hasProfile: biz.hasProfile,
     memory: retrieved.text,
     memoryUsed: retrieved.used.length,
@@ -362,11 +398,16 @@ async function runTask(id: string) {
     await applyResult(t, campaign, ctx, result, settings.mode);
   } catch (err) {
     if (err instanceof BudgetExceededError) {
-      await release({ error: err.message });
       if (campaign) {
+        await release({ error: err.message });
         await prisma.agentCampaign.update({ where: { id: campaign.id }, data: { status: "paused", pauseReason: err.message } });
         await message(t.brandId, campaign.id, t.id, "nexus", "owner", "system", `Paused: ${err.message}`, { scope: err.scope });
-      } else await message(t.brandId, null, t.id, t.agentId, "owner", "system", `Task not run: ${err.message}`);
+      } else {
+        // A one-off task has no campaign to pause: hold it until the limit resets (or the owner raises it),
+        // instead of re-claiming it every tick, and tell the owner once.
+        await release({ error: err.message, runAt: budgetRetryAt(err.scope, new Date()) });
+        if (t.error !== err.message) await message(t.brandId, null, t.id, t.agentId, "owner", "system", `Task not run: ${err.message}. It will run when the limit resets or you raise it in Settings.`);
+      }
       return;
     }
     const msg = err instanceof Error ? err.message : "Task failed";
@@ -605,6 +646,13 @@ export async function updateSettings(userId: string, brandId: string, patch: Age
   };
   if (data.dailyLimitUsd > data.monthlyLimitUsd) throw badRequest("The daily limit cannot exceed the monthly limit");
   await prisma.agentSettings.upsert({ where: { brandId }, create: { brandId, ...data }, update: data });
+  // Higher limits: one-off tasks that were held back by a limit may run now.
+  if (data.dailyLimitUsd > cur.dailyLimitUsd || data.monthlyLimitUsd > cur.monthlyLimitUsd) {
+    await prisma.agentTask.updateMany({
+      where: { brandId, campaignId: null, status: "pending", OR: BUDGET_ERROR_PREFIXES.map((p) => ({ error: { startsWith: p } })) },
+      data: { runAt: new Date() },
+    });
+  }
   await audit(brandId, userId, "settings.update", brandId, { mode: data.mode, authorizations: auth, disabled, memoryMode: data.memoryMode, agentsEdited: p.agentConfig ? Object.keys(p.agentConfig) : [] });
   // Memory rules may have changed (mode, who can read what): nothing cached under the old rules may be reused.
   if (p.memoryMode || p.memoryPolicy || p.agentConfig) await invalidateMemory(brandId);

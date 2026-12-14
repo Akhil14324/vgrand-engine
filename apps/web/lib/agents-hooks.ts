@@ -73,8 +73,9 @@ function useRefresh() {
 export function useStartCampaign(brandId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: (body: { objective: string; budgetUsd?: number }) =>
-      apiFetch<CampaignDetailDto>(`/agents/campaigns`, { method: "POST", json: { brandId, ...body, requestKey: crypto.randomUUID() } }),
+    // A caller-supplied requestKey (e.g. one per approved plan) makes a repeated click return the same campaign.
+    mutationFn: ({ requestKey, ...body }: { objective: string; budgetUsd?: number; requestKey?: string }) =>
+      apiFetch<CampaignDetailDto>(`/agents/campaigns`, { method: "POST", json: { brandId, ...body, requestKey: requestKey ?? crypto.randomUUID() } }),
     onSuccess: refresh,
   });
 }

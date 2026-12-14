@@ -1,5 +1,6 @@
 import { prisma, type MarketingMessage } from "@catgpt/db";
 import {
+  agentTeamDigest,
   MARKETING_AGENTS,
   MARKETING_HARD_RULES,
   REEL_LANGUAGE_CODES,
@@ -95,12 +96,14 @@ export async function monthSpend(brandId: string, now = new Date()): Promise<Mar
   const ist = new Date(now.getTime() + 5.5 * 3600_000);
   const month = ist.toISOString().slice(0, 7);
   const start = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 5.5 * 3600_000);
-  const [agents, reels] = await Promise.all([
+  const [agents, reels, team] = await Promise.all([
     prisma.marketingMessage.aggregate({ where: { thread: { brandId }, createdAt: { gte: start } }, _sum: { costUsd: true } }),
     prisma.shortsReel.aggregate({ where: { brandId, createdAt: { gte: start } }, _sum: { costUsd: true } }),
+    // Agent Team model calls. Its reels are already in ShortsReel.costUsd, so the reel media estimates are left out here.
+    prisma.agentUsage.aggregate({ where: { brandId, createdAt: { gte: start }, NOT: { model: "media-estimate", agentId: "motion" } }, _sum: { costUsd: true } }),
   ]);
-  const s = spendStatus({ month, agentsUsd: agents._sum.costUsd ?? 0, reelsUsd: reels._sum.costUsd ?? 0, usdInr: env.USD_INR_RATE, budgetInr: env.AI_TOOLS_BUDGET_INR });
-  const notes = [`Converted at ₹${env.USD_INR_RATE} per $ (USD_INR_RATE).`, "Counts agent chats on Claude and Reel Studio's paid calls. OpenAI chat fallback and WhatsApp message fees are not included."];
+  const s = spendStatus({ month, agentsUsd: (agents._sum.costUsd ?? 0) + (team._sum.costUsd ?? 0), reelsUsd: reels._sum.costUsd ?? 0, usdInr: env.USD_INR_RATE, budgetInr: env.AI_TOOLS_BUDGET_INR });
+  const notes = [`Converted at ₹${env.USD_INR_RATE} per $ (USD_INR_RATE).`, "Counts agent chats on Claude, Agent Team tasks (model calls and image/carousel estimates) and Reel Studio's paid calls. OpenAI chat fallback and WhatsApp message fees are not included."];
   if (s.over) notes.unshift(`Over the ₹${s.budgetInr.toLocaleString("en-IN")} monthly budget. Nothing is blocked; review what's using it.`);
   return { ...s, notes };
 }
@@ -216,12 +219,13 @@ async function teamActivity(brandId: string): Promise<string> {
     prisma.siteVisit.groupBy({ by: ["status"], where: { brandId, slotAt: { gte: since30 } }, _count: { _all: true } }),
     prisma.whatsappContact.count({ where: { number: { brandId }, hotAlertedAt: { gte: since30 } } }),
   ]);
-  const [objections, loans, nris, missed, seo] = await Promise.all([
+  const [objections, loans, nris, missed, seo, teamCampaigns] = await Promise.all([
     objectionsContext(brandId),
     prisma.whatsappContact.groupBy({ by: ["loanResult"], where: { number: { brandId }, loanResult: { not: null }, updatedAt: { gte: since30 } }, _count: { _all: true } }),
     prisma.whatsappContact.count({ where: { number: { brandId }, kind: "lead", nri: true } }),
     prisma.whatsappContact.count({ where: { number: { brandId }, sourceCode: "missed-call", createdAt: { gte: since30 } } }),
     seoContext(brandId).catch(() => null),
+    prisma.agentCampaign.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: 5, select: { objective: true, status: true, summary: true, spentUsd: true, createdAt: true } }),
   ]);
   const loanN = (r: string) => loans.find((x) => x.loanResult === r)?._count._all ?? 0;
   const top = [...sources.entries()].sort((a, b) => b[1].leads - a[1].leads).slice(0, 8);
@@ -239,6 +243,7 @@ async function teamActivity(brandId: string): Promise<string> {
     `Home-loan pre-checks (last 30 days): ${loanN("eligible")} eligible, ${loanN("ineligible")} need help. NRI leads (all time): ${nris}. Missed-call leads (last 30 days): ${missed}.`,
     seo ? `WEBSITE SEO:\n${seo}` : "WEBSITE SEO: no audit yet (Local SEO page).",
     objections ? `WHAT BUYERS WORRY ABOUT:\n${objections}` : "WHAT BUYERS WORRY ABOUT: not analysed yet (fewer than 5 customer messages, or not run).",
+    agentTeamDigest(teamCampaigns, env.USD_INR_RATE),
     "Recent chats per agent (last 14 days):",
     ...lines,
   ].join("\n");

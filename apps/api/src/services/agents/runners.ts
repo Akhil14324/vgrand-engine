@@ -28,6 +28,7 @@ import {
   agentLlm,
   spendSince,
 } from "./core.js";
+import { measuredResults } from "./bridge.js";
 import { campaignDecisionDigest, type MemoryWrite } from "./memory.js";
 import {
   EST,
@@ -569,18 +570,39 @@ async function engage(ctx: RunCtx): Promise<RunResult> {
 }
 
 async function insight(ctx: RunCtx): Promise<RunResult> {
-  const cid = ctx.campaign?.id;
-  const ids = arr(ctx.upstream.socialsync?.scheduled).map((s: Rec) => str(s.postId)).filter(Boolean);
+  // A follow-up review (queued when a campaign completes) runs without a campaign but carries its id and posts.
+  const followUpOf = typeof ctx.state.followUpOf === "string" ? ctx.state.followUpOf : null;
+  const cid = ctx.campaign?.id ?? followUpOf ?? undefined;
+  const ids = (followUpOf ? arr(ctx.state.postIds) : arr(ctx.upstream.socialsync?.scheduled).map((s: Rec) => s.postId)).map((x: unknown) => str(x)).filter(Boolean);
   const posts = ids.length ? await prisma.socialPost.findMany({ where: { id: { in: ids }, userId: ctx.userId }, select: { id: true, status: true, remoteUrl: true, postedAt: true, error: true, account: { select: { platform: true } } } }) : [];
   const by = (s: string) => posts.filter((p) => p.status === s).length;
   const spent = cid ? await spendSince(ctx.brandId, new Date(0), cid) : 0;
   const stats = { scheduledPosts: ids.length, posted: by("posted"), stillScheduled: by("scheduled"), failed: by("failed"), aiCostUsd: Math.round(spent * 1000) / 1000, costPerPublishedPostUsd: by("posted") ? Math.round((spent / by("posted")) * 1000) / 1000 : null };
-  const r = await generic(ctx, "You are Insight AI. Explain ONLY the supplied statistics. Engagement, reach and sales numbers are NOT available to you - say so, and never estimate them. Recommend what to measure next.", `"findings" (string[]), "whatToMeasure" (string[])`, {
-    extra: `Verified statistics: ${JSON.stringify(stats)}\nPost list: ${JSON.stringify(posts.map((p) => ({ platform: p.account.platform, status: p.status, url: p.remoteUrl, error: p.error })))}`,
-    post: (o) => ({ ...o, stats, engagementMetrics: "not connected" }),
-    memoryKind: "performance",
-  });
-  return r;
+  // Measured results from the existing Instagram performance sweep and the CRM, counted in code.
+  const since = cid ? (await prisma.agentCampaign.findUnique({ where: { id: cid }, select: { createdAt: true } }))?.createdAt ?? new Date(Date.now() - 30 * 86_400_000) : new Date(Date.now() - 30 * 86_400_000);
+  const results = await measuredResults(ctx.brandId, since, ids, ctx.userId);
+  const leadsPerPost = by("posted") ? Math.round((results.leads.total / by("posted")) * 100) / 100 : null;
+  const r = await generic(
+    ctx,
+    "You are Insight AI. Explain ONLY the supplied measured numbers: publishing stats, Instagram insights (campaign posts vs the account's median) and CRM leads. Compare the campaign's posts with the median where both exist. Every item in \"gaps\" is unknown - say so and never estimate it. Recommend what to measure or change next.",
+    `"findings" (string[]), "vsBaseline" (string[]: one line per metric comparing campaign posts with the median, only where both are supplied), "whatToMeasure" (string[])${followUpOf ? `, "learnings" (string[]: what the next campaign should repeat or change, each grounded in a supplied number)` : ""}`,
+    {
+      extra: `Verified publishing statistics: ${JSON.stringify(stats)}\nPost list: ${JSON.stringify(posts.map((p) => ({ platform: p.account.platform, status: p.status, url: p.remoteUrl, error: p.error })))}\nMeasured results since ${results.since.slice(0, 10)}: ${JSON.stringify({ instagram: results.instagram, leads: results.leads, leadsPerPublishedPost: leadsPerPost })}\nGaps (not measured): ${JSON.stringify(results.gaps)}`,
+      post: (o) => ({ ...o, stats, results, leadsPerPublishedPost: leadsPerPost }),
+      memoryKind: "performance",
+    },
+  );
+  if (r.kind !== "done" || !followUpOf) return r;
+  // Day-7 learnings go to shared memory as "learning", which Strategix and Growth read on the next campaign.
+  const learnings = arr(r.output.learnings).map(String).filter(Boolean).slice(0, 6);
+  const tag = followUpOf.slice(0, 8);
+  return {
+    ...r,
+    memory: [
+      ...(r.memory ?? []).map((m) => ({ ...m, key: `insight-day7-${tag}` })),
+      ...(learnings.length ? [{ kind: "learning" as MemoryKind, key: `learning-day7-${tag}`, title: "Learnings from measured results (day 7)", content: clip(learnings.map((l) => `- ${l}`).join("\n"), 3000) }] : []),
+    ],
+  };
 }
 
 async function experiment(ctx: RunCtx): Promise<RunResult> {
