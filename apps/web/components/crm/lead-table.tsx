@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Columns3, Maximize2, Plus } from "lucide-react";
 import {
   CRM_BASE_COLUMNS, CRM_FIELDS, CRM_MAX_COLUMN_WIDTH, CRM_MAX_CUSTOM_COLUMNS, CRM_MIN_COLUMN_WIDTH, CRM_STAGES,
-  customValue, followUpDue, isCustomColumn,
-  type CrmColumn, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto,
+  customValue, followUpDue, isCustomColumn, sheetColumnDefs, sheetTextValue,
+  type CrmCategory, type CrmColumn, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto, type CrmSheetColumnDef,
 } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -14,6 +14,7 @@ import { toast } from "@/components/ui/toaster";
 import { localDay, useSaveCell, useSaveSheet } from "@/lib/crm-hooks";
 import { cn } from "@/lib/utils";
 import { ColumnDialog } from "./column-dialog";
+import { TemperatureChip } from "./colors";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
 /* The CRM's "Table" view, worked like a spreadsheet: pick a cell and move with the keyboard,
@@ -27,7 +28,9 @@ const HIGHLIGHT = "shadow-[inset_0_0_0_100px_hsl(var(--primary)/0.2)]";
 const STAGE_ORDER = Object.fromEntries(CRM_STAGES.map((s, i) => [s, i]));
 const READ_ONLY = new Set(["source", "score", "added", "active"]);
 const isField = (key: string): key is (typeof CRM_FIELDS)[number] => (CRM_FIELDS as readonly string[]).includes(key);
-const editable = (c: CrmColumn) => !READ_ONLY.has(c.key);
+const editable = (c: CrmColumn) => !READ_ONLY.has(c.key) && c.type !== "formula" && !(isCustomColumn(c.key) && c.readOnly);
+/** A lead as a sheet row, so the team's own columns read the same as in the Sheets View. */
+const asRow = (l: CrmLeadDto) => ({ ...l, lastNote: null, lastNoteAt: null, duplicates: 0, nextMeetingAt: null, linked: {} });
 const letter = (i: number): string => (i < 26 ? "" : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -43,7 +46,11 @@ function rawValue(l: CrmLeadDto, key: string): string {
 }
 
 /** The cell as plain text (shown, copied and read out). */
-function textValue(l: CrmLeadDto, c: CrmColumn): string {
+function textValue(l: CrmLeadDto, c: CrmColumn, ctx?: { defs: CrmSheetColumnDef[]; members: CrmMemberDto[] }): string {
+  if (ctx && isCustomColumn(c.key)) {
+    const def = ctx.defs.find((d) => d.key === c.key);
+    if (def) return sheetTextValue(asRow(l), def, ctx.members, undefined, { defs: ctx.defs, today: localDay() });
+  }
   switch (c.key) {
     case "name": return leadName(l);
     case "source": return `${SOURCE_LABEL[l.source]}${l.sourceCode ? ` (${l.sourceCode.startsWith("ad:") ? "ad" : l.sourceCode})` : ""}`;
@@ -93,9 +100,10 @@ function toPatch(c: CrmColumn, text: string, members: CrmMemberDto[]): CrmLeadUp
     return day === null ? "Use a date as YYYY-MM-DD" : { followUpOn: day || null };
   }
   if (isField(c.key)) return { fields: { [c.key]: v.slice(0, 200) } };
-  const value = customValue(c, v);
-  if (value === null) return `"${c.label}" needs ${c.type === "number" ? "a number" : c.type === "date" ? "a date as YYYY-MM-DD" : "one of its choices"}`;
-  return { custom: { [c.key]: value.slice(0, 500) } };
+  const member = c.type === "user" ? members.find((m) => m.id === v || m.name.toLowerCase() === lower) : undefined;
+  const value = customValue(c, member ? member.id : v, { memberIds: members.map((m) => m.id) });
+  if (value === null) return `"${c.label}" doesn't accept that value`;
+  return { custom: { [c.key]: value.slice(0, 4000) } };
 }
 
 type Move = "down" | "right" | "left" | "stay" | "none";
@@ -111,7 +119,9 @@ interface Props {
   onOpen: (id: string) => void;
 }
 
-export function LeadTable({ brandId, leads, columns, members, canManage, selected, onOpen }: Props) {
+export function LeadTable({ brandId, leads, columns, members, canManage, selected, onOpen, categories = [] }: Props & { categories?: CrmCategory[] }) {
+  const defs = useMemo(() => sheetColumnDefs(columns), [columns]);
+  const tctx = useMemo(() => ({ defs, members }), [defs, members]);
   const saveCell = useSaveCell(brandId);
   const saveSheet = useSaveSheet(brandId);
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
@@ -309,7 +319,7 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
         <span className="min-w-0 flex-1 truncate">
           {activeLead && activeCol ? (
             <>
-              <span className="font-semibold">{activeCol.label}:</span> {textValue(activeLead, activeCol) || <span className="text-muted-foreground">empty</span>}
+              <span className="font-semibold">{activeCol.label}:</span> {textValue(activeLead, activeCol, tctx) || <span className="text-muted-foreground">empty</span>}
               {!editable(activeCol) && <span className="text-muted-foreground"> (filled automatically)</span>}
             </>
           ) : (
@@ -467,7 +477,7 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
                       onCopy={(e) => {
                         if (editing) return;
                         e.preventDefault();
-                        e.clipboardData.setData("text/plain", textValue(l, c));
+                        e.clipboardData.setData("text/plain", textValue(l, c, tctx));
                       }}
                       onPaste={(e) => {
                         if (editing || !editable(c)) return;
@@ -487,8 +497,8 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
                       {editing ? (
                         <CellEditor column={c} members={members} initial={edit.initial} onDone={finishEdit} />
                       ) : (
-                        <div className="truncate" title={textValue(l, c)}>
-                          <span data-col={c.key}>{cellContent(l, c)}</span>
+                        <div className="truncate" title={textValue(l, c, tctx)}>
+                          <span data-col={c.key}>{cellContent(l, c, { ...tctx, categories })}</span>
                         </div>
                       )}
                     </td>
@@ -504,10 +514,16 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
       {dialog && (
         <ColumnDialog
           column={dialog === "new" ? null : (columns.find((c) => c.key === dialog) ?? null)}
+          defs={defs}
           onClose={() => setDialog(null)}
           onSave={(next) => {
             setDialog(null);
-            persist(columns.some((c) => c.key === next.key) ? columns.map((c) => (c.key === next.key ? next : c)) : [...columns, next]);
+            if (next) persist(columns.some((c) => c.key === next.key) ? columns.map((c) => (c.key === next.key ? next : c)) : [...columns, next]);
+          }}
+          onDelete={() => {
+            const key = dialog;
+            setDialog(null);
+            if (window.confirm("Delete this column for everyone? Its values stop showing in the CRM.")) persist(columns.filter((c) => c.key !== key));
           }}
         />
       )}
@@ -515,14 +531,10 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
   );
 }
 
-function cellContent(l: CrmLeadDto, c: CrmColumn): React.ReactNode {
-  const text = textValue(l, c);
-  if (c.key === "score" && l.score != null) {
-    return (
-      <span className={cn("font-semibold", l.score >= 70 ? "text-red-700 dark:text-red-300" : l.score >= 40 ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}>
-        {l.score >= 70 ? "🔥 " : ""}{text}
-      </span>
-    );
+function cellContent(l: CrmLeadDto, c: CrmColumn, ctx: { defs: CrmSheetColumnDef[]; members: CrmMemberDto[]; categories: CrmCategory[] }): React.ReactNode {
+  const text = textValue(l, c, ctx);
+  if (c.key === "score" && (l.score != null || l.temperature)) {
+    return <TemperatureChip categories={ctx.categories} value={l.temperature} score={l.score} manual={l.scoreManual || l.temperatureManual} />;
   }
   if (c.key === "owner" && !text) return <span className="text-muted-foreground">Unassigned</span>;
   if (c.key === "followUp" && l.followUpOn) {
@@ -557,10 +569,11 @@ function CellEditor({ column, members, initial, onDone }: { column: CrmColumn; m
     },
   };
 
-  if (column.type === "select") {
+  if (["select", "status", "user", "checkbox"].includes(column.type)) {
     const options =
       column.key === "stage" ? CRM_STAGES.map((s) => [s, STAGE_LABEL[s]])
-      : column.key === "owner" ? [["", "Unassigned"], ...members.map((m) => [m.id, m.name])]
+      : column.key === "owner" || column.type === "user" ? [["", "Unassigned"], ...members.map((m) => [m.id, m.name])]
+      : column.type === "checkbox" ? [["", "No"], ["true", "Yes"]]
       : [["", "—"], ...column.options.map((o) => [o, o])];
     return (
       <select
@@ -577,7 +590,7 @@ function CellEditor({ column, members, initial, onDone }: { column: CrmColumn; m
     <input
       {...common}
       type={column.type === "date" ? "date" : "text"}
-      inputMode={column.type === "number" ? "decimal" : undefined}
+      inputMode={["number", "currency", "percent", "rating"].includes(column.type) ? "decimal" : undefined}
       onChange={(e) => setValue(e.target.value)}
     />
   );

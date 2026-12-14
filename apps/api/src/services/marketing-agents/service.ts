@@ -35,8 +35,8 @@ import {
 import { env } from "../../env.js";
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { crmBrand } from "../crm/service.js";
+import { crmAgentContext } from "../crm/assistant.js";
 import { createReel } from "../shorts/reel-service.js";
-import { stageLabel } from "../crm/logic.js";
 import { agentProvider, jsonCall, providerLabel, streamAgent, type AgentTurn } from "./llm.js";
 import { buildSystemPrompt, type AgentContext } from "./prompts.js";
 import { forecastForBrand, performanceContext } from "./performance.js";
@@ -275,20 +275,6 @@ export async function decidePlan(userId: string, messageId: string, input: TeamP
 
 /* --------------------------------- context -------------------------------- */
 
-async function crmSnapshot(brandId: string): Promise<string | null> {
-  const since = new Date(Date.now() - 30 * 86_400_000);
-  const [byStage, bySource, recent] = await Promise.all([
-    prisma.crmLead.groupBy({ by: ["stage"], where: { brandId }, _count: { _all: true } }),
-    prisma.crmLead.groupBy({ by: ["source"], where: { brandId }, _count: { _all: true } }),
-    prisma.crmLead.count({ where: { brandId, createdAt: { gte: since } } }),
-  ]);
-  const total = byStage.reduce((n, s) => n + s._count._all, 0);
-  if (!total) return "No leads in the CRM yet.";
-  const stages = byStage.map((s) => `${stageLabel(s.stage)}: ${s._count._all}`).join(", ");
-  const sources = bySource.map((s) => `${s.source}: ${s._count._all}`).join(", ");
-  return `Total leads: ${total} (${recent} in the last 30 days). By stage: ${stages}. By source: ${sources}.`;
-}
-
 async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<AgentContext> {
   const lead = agent === "strategist";
   const [brand, rules, learnings, decisions, crm, performance, plan, team] = await Promise.all([
@@ -296,7 +282,8 @@ async function buildContext(brandId: string, agent: MarketingAgentKey): Promise<
     prisma.marketingRule.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }),
     prisma.marketingLearning.findMany({ where: { brandId, status: { not: "rejected" } }, orderBy: { updatedAt: "desc" }, take: 40 }),
     prisma.marketingDecision.findMany({ where: { brandId }, orderBy: { createdAt: "desc" }, take: lead ? 40 : 12 }),
-    lead || agent === "analyst" || agent === "ads" ? crmSnapshot(brandId) : Promise.resolve(null),
+    // Counts and conversion by source / campaign link only: no names or contact details reach the agents.
+    lead || agent === "analyst" || agent === "ads" || agent === "lead" ? crmAgentContext(brandId).catch(() => null) : Promise.resolve(null),
     performanceContext(brandId).catch(() => null),
     activePlan(brandId),
     lead ? teamActivity(brandId) : Promise.resolve(null),
