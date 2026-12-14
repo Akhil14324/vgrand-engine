@@ -1,13 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Clock, Copy, Flag, Flame, Plus, Star, X } from "lucide-react";
 import {
   CRM_FILTER_OP_LABEL,
-  CRM_FORMAT_COLORS,
+  CRM_FORMAT_ICONS,
+  CRM_PSEUDO_FILTERS,
+  CRM_PSEUDO_LABEL,
   filterOpsFor,
+  isPseudoFilter,
   type CrmFilterOp,
-  type CrmFormatColor,
+  type CrmFormatIcon,
   type CrmMemberDto,
   type CrmSheetColumnDef,
   type CrmSheetFilter,
@@ -19,12 +22,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { FORMAT_TINT } from "./sheet-grid";
+import { ColorPicker, TEXT_TONE, TINT } from "../colors";
 
 /* Panels of the Sheets View toolbar: filters, sorting, columns and conditional formatting. */
 
-const HOT: CrmSheetColumnDef = { key: "hot", label: "Hot lead (score 70+ or High priority)", kind: "select", editable: false, sortable: false, width: 0, options: [], custom: false };
+/** Ready-made conditions ("Follow-up overdue", "Possible duplicate"…), worked out on the server. */
+const PSEUDO: CrmSheetColumnDef[] = CRM_PSEUDO_FILTERS.map((key) => ({ key, label: CRM_PSEUDO_LABEL[key], kind: "select", editable: false, sortable: false, width: 0, options: [], custom: false }));
 const NO_VALUE: CrmFilterOp[] = ["empty", "not_empty"];
+
+export const FORMAT_ICON: Record<CrmFormatIcon, React.ComponentType<{ className?: string }>> = {
+  flag: Flag, alert: AlertTriangle, fire: Flame, clock: Clock, star: Star, check: Check, copy: Copy,
+};
 
 const TOKEN_LABEL = (v: string) => {
   if (v === "@me") return "Me";
@@ -35,14 +43,14 @@ const TOKEN_LABEL = (v: string) => {
 };
 
 export function blankFilter(col: CrmSheetColumnDef): CrmSheetFilter {
-  if (col.key === "hot") return { key: "hot", op: "equals", value: "yes" };
+  if (isPseudoFilter(col.key)) return { key: col.key, op: "equals", value: "yes" };
   const op = filterOpsFor(col.kind)[0]!;
   return op === "in" || op === "not_in" ? { key: col.key, op, values: [] } : { key: col.key, op, value: "" };
 }
 
 /** A filter is complete when it has what its op needs. Incomplete ones are not sent. */
 export function filterReady(f: CrmSheetFilter): boolean {
-  if (f.key === "hot" || NO_VALUE.includes(f.op)) return true;
+  if (isPseudoFilter(f.key) || NO_VALUE.includes(f.op)) return true;
   if (f.op === "in" || f.op === "not_in") return !!f.values?.length;
   if (f.op === "between") return !!f.value?.trim() && !!f.to?.trim();
   return !!f.value?.trim();
@@ -79,7 +87,7 @@ function ValueBox({ kind, value, onChange, label }: { kind: CrmSheetColumnDef["k
 }
 
 /** One rule: column, op and value(s). Used by filters and by conditional formatting. */
-function RuleRow({
+export function RuleRow({
   rule,
   columns,
   members,
@@ -94,9 +102,10 @@ function RuleRow({
   onRemove: () => void;
   extra?: React.ReactNode;
 }) {
-  const all = [HOT, ...columns.filter((c) => c.kind !== "select" || c.key === "owner" || c.options.length)];
+  const all = [...PSEUDO, ...columns.filter((c) => c.filterable !== false && c.kind !== "formula" && (!["select", "status", "multiselect"].includes(c.kind) || c.key === "owner" || c.options.length))];
   const col = all.find((c) => c.key === rule.key) ?? columns[0]!;
-  const ops = col.key === "hot" ? (["equals"] as CrmFilterOp[]) : filterOpsFor(col.kind);
+  const pseudo = isPseudoFilter(col.key);
+  const ops = filterOpsFor(col.kind);
   const choices =
     col.key === "owner"
       ? [{ value: "@me", label: "Me" }, ...members.map((m) => ({ value: m.id, label: m.name }))]
@@ -107,11 +116,20 @@ function RuleRow({
   return (
     <div className="flex flex-wrap items-start gap-1.5 rounded-md border p-2">
       <Select className="h-9 w-44" aria-label="Column" value={col.key} onChange={(e) => onChange(blankFilter(all.find((c) => c.key === e.target.value)!))}>
-        {all.map((c) => (
-          <option key={c.key} value={c.key}>{c.key === "hot" ? "Hot lead" : c.label}</option>
-        ))}
+        <optgroup label="Ready-made">
+          {PSEUDO.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </optgroup>
+        <optgroup label="Columns">
+          {all.filter((c) => !isPseudoFilter(c.key)).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </optgroup>
       </Select>
-      {col.key !== "hot" && (
+      {pseudo && (
+        <Select className="h-9 w-28" aria-label="Is or isn't" value={rule.op === "not_equals" ? "not_equals" : "equals"} onChange={(e) => onChange({ key: rule.key, op: e.target.value as CrmFilterOp, value: "yes" })}>
+          <option value="equals">is true</option>
+          <option value="not_equals">is not true</option>
+        </Select>
+      )}
+      {!pseudo && (
         <Select
           className="h-9 w-40"
           aria-label="Condition"
@@ -127,7 +145,7 @@ function RuleRow({
           ))}
         </Select>
       )}
-      {col.key !== "hot" && !NO_VALUE.includes(rule.op) && (
+      {!pseudo && !NO_VALUE.includes(rule.op) && (
         multi && col.kind !== "tags" ? (
           <div className="flex max-h-32 min-w-40 flex-col overflow-y-auto rounded-md border px-2 py-1 text-sm">
             {choices.map((o) => {
@@ -152,7 +170,7 @@ function RuleRow({
             value={(rule.values ?? []).join(", ")}
             onChange={(e) => onChange({ ...rule, values: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })}
           />
-        ) : col.kind === "select" && (rule.op === "equals" || rule.op === "not_equals") ? (
+        ) : (col.kind === "select" || col.kind === "status" || col.kind === "user") && (rule.op === "equals" || rule.op === "not_equals") ? (
           <Select className="h-9 w-40" aria-label="Value" value={rule.value ?? ""} onChange={(e) => onChange({ ...rule, value: e.target.value })}>
             <option value="">Choose…</option>
             {choices.map((o) => (
@@ -331,8 +349,25 @@ export function ColumnsPanel({
   );
 }
 
-const COLOR_LABEL: Record<CrmFormatColor, string> = { red: "Red", amber: "Amber", green: "Green", blue: "Blue", purple: "Purple", gray: "Grey" };
+const blankRule = (n: number): CrmSheetFormatRule => ({
+  id: `rule${Date.now().toString(36)}${n}`,
+  name: "",
+  enabled: true,
+  match: "all",
+  conditions: [{ key: "overdue", op: "equals", value: "yes" }],
+  fill: "purple",
+  text: null,
+  bold: false,
+  scope: "row",
+  columns: [],
+  icon: "clock",
+});
 
+/**
+ * Conditional formatting: rules with one or more conditions, applied in order (the first rule
+ * that matches a cell colours it). Each can colour the cells its conditions are on, chosen
+ * columns or the whole row, and add a marker so colour is never the only signal.
+ */
 export function FormatPanel({
   formats,
   columns,
@@ -346,48 +381,125 @@ export function FormatPanel({
 }) {
   const [draft, setDraft] = useState(formats);
   const set = (i: number, r: Partial<CrmSheetFormatRule>) => setDraft(draft.map((x, k) => (k === i ? { ...x, ...r } : x)));
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...draft];
+    const [x] = next.splice(i, 1);
+    next.splice(i + d, 0, x!);
+    setDraft(next);
+  };
+  const ready = (f: CrmSheetFormatRule) => f.conditions.length > 0 && f.conditions.every(filterReady) && (f.fill || f.text || f.bold || f.icon);
   return (
-    <div className="w-[min(92vw,680px)] space-y-2">
-      <p className="text-sm font-semibold">Colour cells when…</p>
-      {draft.map((f, i) => (
-        <RuleRow
-          key={i}
-          rule={f}
-          columns={columns}
-          members={members}
-          onChange={(r) => set(i, { ...r, values: r.values, value: r.value, to: r.to })}
-          onRemove={() => setDraft(draft.filter((_, k) => k !== i))}
-          extra={
-            <span className="flex items-center gap-1">
-              {CRM_FORMAT_COLORS.map((c) => (
-                <button
-                  key={c}
-                  aria-label={COLOR_LABEL[c]}
-                  aria-pressed={f.color === c}
-                  onClick={() => set(i, { color: c })}
-                  className={cn("size-6 rounded border", f.color === c && "ring-2 ring-primary ring-offset-1")}
-                  style={{ background: FORMAT_TINT[c] }}
+    <div className="w-[min(94vw,720px)] space-y-2">
+      <p className="text-sm font-semibold">Colour rules</p>
+      <p className="text-xs text-muted-foreground">Rules apply in order: for each cell the first matching rule wins. Temperature, stages and overdue follow-ups are coloured anyway.</p>
+      <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-1">
+        {draft.map((f, i) => {
+          const Icon = f.icon ? FORMAT_ICON[f.icon] : null;
+          return (
+            <div key={f.id} className={cn("space-y-2 rounded-md border p-2", !f.enabled && "opacity-60")}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="flex items-center gap-1 text-xs">
+                  <input type="checkbox" checked={f.enabled} onChange={(e) => set(i, { enabled: e.target.checked })} /> On
+                </label>
+                <Input className="h-8 w-44" aria-label="Rule name" placeholder={`Rule ${i + 1}`} maxLength={60} value={f.name} onChange={(e) => set(i, { name: e.target.value })} />
+                <span
+                  aria-label="Preview"
+                  className={cn("flex h-8 min-w-28 items-center gap-1 rounded border px-2 text-xs", f.text && TEXT_TONE[f.text], f.bold && "font-semibold")}
+                  style={f.fill ? { boxShadow: `inset 0 0 0 999px ${TINT[f.fill]}` } : undefined}
+                >
+                  {Icon && <Icon className="size-3.5" />} Preview
+                </span>
+                <span className="ml-auto flex">
+                  <Button size="icon" variant="ghost" className="size-8" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+                    <ArrowUp className="size-3.5" />
+                  </Button>
+                  <Button size="icon" variant="ghost" className="size-8" aria-label="Move down" disabled={i === draft.length - 1} onClick={() => move(i, 1)}>
+                    <ArrowDown className="size-3.5" />
+                  </Button>
+                  <Button size="icon" variant="ghost" className="size-8" aria-label="Delete rule" onClick={() => setDraft(draft.filter((_, k) => k !== i))}>
+                    <X className="size-4" />
+                  </Button>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                When
+                <Select className="h-8 w-24" aria-label="Match" value={f.match} onChange={(e) => set(i, { match: e.target.value as "all" | "any" })}>
+                  <option value="all">all</option>
+                  <option value="any">any</option>
+                </Select>
+                of these match:
+              </div>
+              {f.conditions.map((c, k) => (
+                <RuleRow
+                  key={k}
+                  rule={c}
+                  columns={columns}
+                  members={members}
+                  onChange={(r) => set(i, { conditions: f.conditions.map((x, j) => (j === k ? r : x)) })}
+                  onRemove={() => set(i, { conditions: f.conditions.filter((_, j) => j !== k) })}
                 />
               ))}
-              <label className="ml-1 flex items-center gap-1 text-xs">
-                <input type="checkbox" checked={f.wholeRow} onChange={(e) => set(i, { wholeRow: e.target.checked })} /> whole row
-              </label>
-            </span>
-          }
-        />
-      ))}
-      {!draft.length && <p className="text-sm text-muted-foreground">No rules. Example: Follow-up is on or before Today → red.</p>}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7"
+                disabled={f.conditions.length >= 8}
+                onClick={() => set(i, { conditions: [...f.conditions, blankFilter(columns.find((c) => c.key === "stage") ?? columns[0]!)] })}
+              >
+                <Plus className="size-3.5" /> Condition
+              </Button>
+              <div className="grid gap-2 text-xs sm:grid-cols-2">
+                <span className="space-y-1">
+                  <span className="block font-medium">Fill</span>
+                  <ColorPicker label="Fill colour" allowNone value={f.fill} onChange={(fill) => set(i, { fill })} />
+                </span>
+                <span className="space-y-1">
+                  <span className="block font-medium">Text</span>
+                  <ColorPicker label="Text colour" allowNone value={f.text} onChange={(text) => set(i, { text })} />
+                </span>
+                <label className="flex items-center gap-2">
+                  Colour
+                  <Select className="h-8 flex-1" value={f.scope} onChange={(e) => set(i, { scope: e.target.value as CrmSheetFormatRule["scope"] })}>
+                    <option value="cell">the cells in the conditions</option>
+                    <option value="columns">chosen columns</option>
+                    <option value="row">the whole row</option>
+                  </Select>
+                </label>
+                <span className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1">
+                    <input type="checkbox" checked={f.bold} onChange={(e) => set(i, { bold: e.target.checked })} /> Bold
+                  </label>
+                  <Select className="h-8 w-32" aria-label="Marker" value={f.icon ?? ""} onChange={(e) => set(i, { icon: (e.target.value || null) as CrmFormatIcon | null })}>
+                    <option value="">No marker</option>
+                    {CRM_FORMAT_ICONS.map((ic) => <option key={ic} value={ic}>{ic[0]!.toUpperCase() + ic.slice(1)}</option>)}
+                  </Select>
+                </span>
+                {f.scope === "columns" && (
+                  <div className="flex max-h-28 flex-wrap gap-x-3 overflow-y-auto rounded-md border p-1.5 sm:col-span-2">
+                    {columns.map((c) => (
+                      <label key={c.key} className="flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={f.columns.includes(c.key)}
+                          onChange={(e) => set(i, { columns: e.target.checked ? [...f.columns, c.key] : f.columns.filter((k) => k !== c.key) })}
+                        />
+                        {c.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {!draft.length && <p className="text-sm text-muted-foreground">No rules. Example: Follow-up overdue → purple row with a clock.</p>}
       <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={draft.length >= 20}
-          onClick={() => setDraft([...draft, { key: "followUp", op: "lte", value: "@today", color: "red", wholeRow: false }])}
-        >
+        <Button size="sm" variant="outline" disabled={draft.length >= 30} onClick={() => setDraft([...draft, blankRule(draft.length)])}>
           <Plus className="size-4" /> Add rule
         </Button>
-        <Button size="sm" className="ml-auto" onClick={() => onApply(draft.filter(filterReady))}>
-          Apply
+        <Button size="sm" className="ml-auto" onClick={() => onApply(draft.filter(ready))}>
+          Apply{draft.some((f) => !ready(f)) ? " (incomplete rules left out)" : ""}
         </Button>
       </div>
     </div>

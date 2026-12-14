@@ -1,12 +1,14 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, Filter, Loader2, Maximize2, Plus } from "lucide-react";
-import { fillSeries, parseClipboard, toClipboard, type CrmFormatColor, type CrmMemberDto, type CrmSheetColumnDef, type CrmSheetRowDto } from "@catgpt/types";
+import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, ExternalLink, Filter, Loader2, Lock, Maximize2, Plus, Star } from "lucide-react";
+import { fillSeries, parseClipboard, toClipboard, type CrmColor, type CrmFormatIcon, type CrmMemberDto, type CrmSheetColumnDef, type CrmSheetRowDto } from "@catgpt/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toaster";
 import type { Draft } from "@/lib/crm-sheet-hooks";
 import { cn } from "@/lib/utils";
+import { TEXT_TONE, TINT, TONE } from "../colors";
+import { FORMAT_ICON } from "./sheet-panels";
 
 /*
  * A spreadsheet grid with no dependency: only the rows and columns on screen are rendered
@@ -25,6 +27,16 @@ const MAX_COPY = 5000;
 export interface GridColumn {
   def: CrmSheetColumnDef;
   width: number;
+  /** the view's tint on the whole column */
+  color?: CrmColor;
+}
+
+/** What conditional formatting does to a cell. */
+export interface CellStyle {
+  fill: CrmColor | null;
+  text: CrmColor | null;
+  bold: boolean;
+  icon: CrmFormatIcon | null;
 }
 
 export type GridItem =
@@ -47,14 +59,7 @@ export interface CommitCell {
 
 type Move = "down" | "up" | "right" | "left" | "stay" | "none" | "fill";
 
-export const FORMAT_TINT: Record<CrmFormatColor, string> = {
-  red: "rgba(239,68,68,0.18)",
-  amber: "rgba(245,158,11,0.22)",
-  green: "rgba(16,185,129,0.18)",
-  blue: "rgba(14,165,233,0.18)",
-  purple: "rgba(139,92,246,0.18)",
-  gray: "rgba(120,120,120,0.16)",
-};
+const ADD_COL_W = 44;
 const SELECT_TINT = "hsl(var(--primary) / 0.12)";
 const ACTIVE_RING = "inset 0 0 0 2px hsl(var(--primary))";
 
@@ -70,8 +75,16 @@ export interface GridProps {
   rawAt: (item: GridItem, def: CrmSheetColumnDef) => string;
   /** text shown and copied */
   textAt: (item: GridItem, def: CrmSheetColumnDef) => string;
-  /** conditional formatting of a row: colour per column key, "*" for the whole row */
-  formatOf: (item: GridItem) => Map<string, CrmFormatColor> | null;
+  /** conditional formatting of a row: style per column key, "*" for the whole row */
+  formatOf: (item: GridItem) => Map<string, CellStyle> | null;
+  /** colour of a value shown as a chip (temperature, stage, status, dropdown choices…), or null */
+  toneOf: (def: CrmSheetColumnDef, raw: string, item: GridItem) => CrmColor | null;
+  /** colour of an overdue follow-up */
+  overdueColor: CrmColor;
+  /** label of the group a row starts, when the view is grouped */
+  groupStart?: (r: number) => string | null;
+  /** shows a + after the last column */
+  onAddColumn?: () => void;
   checked: Set<string>;
   onCheck: (ids: string[], mode: "set" | "toggle" | "add") => void;
   onCommit: (cells: CommitCell[], label: string, opts?: { clear?: boolean }) => void;
@@ -122,7 +135,7 @@ export function SheetGrid(p: GridProps) {
   // On a narrow screen (a phone) frozen columns may cover at most half of it, or nothing could scroll.
   let frozenCols = Math.min(p.frozenCols, cols.length);
   while (frozenCols > 0 && ROW_HEAD + left[frozenCols]! > view.w * 0.5) frozenCols--;
-  const totalW = ROW_HEAD + left[cols.length]!;
+  const totalW = ROW_HEAD + left[cols.length]! + (p.onAddColumn ? ADD_COL_W : 0);
   const frozenW = left[frozenCols]!;
   const frozenRows = Math.min(p.frozenRows, p.rowCount);
 
@@ -210,7 +223,11 @@ export function SheetGrid(p: GridProps) {
       return;
     }
     const kind = col.def.kind;
-    const typing = typed !== undefined && kind !== "select" && kind !== "date";
+    if (kind === "checkbox") {
+      p.onCommit([{ r, c, text: p.rawAt(item, col.def) === "true" ? "" : "true" }], `${p.rawAt(item, col.def) === "true" ? "untick" : "tick"} ${col.def.label}`);
+      return;
+    }
+    const typing = typed !== undefined && !["select", "status", "user", "date", "datetime", "rating"].includes(kind);
     setEdit({ r, c, initial: kind === "notes" ? (typing ? typed : "") : typing ? typed : p.rawAt(item, col.def) });
   };
 
@@ -617,6 +634,17 @@ export function SheetGrid(p: GridProps) {
           {cols.slice(0, frozenCols).map((col, i) => header(col, i, true))}
           {cStart > frozenCols && <div className="shrink-0 border-b bg-muted" style={{ width: left[cStart]! - left[frozenCols]! }} />}
           {cols.slice(cStart, cEnd + 1).map((col, k) => header(col, cStart + k, false))}
+          {p.onAddColumn && cEnd === cols.length - 1 && (
+            <button
+              aria-label="Add a column"
+              title="Add a column for the team"
+              onClick={p.onAddColumn}
+              className="flex shrink-0 items-center justify-center border-b border-r bg-muted text-muted-foreground hover:bg-background hover:text-foreground"
+              style={{ width: ADD_COL_W }}
+            >
+              <Plus className="size-4" />
+            </button>
+          )}
           <div className="flex-1 border-b bg-muted" />
         </div>
         {Array.from({ length: frozenRows }, (_, r) => renderRow(r, true))}
@@ -650,7 +678,11 @@ export function SheetGrid(p: GridProps) {
           dragCol.current = null;
         }}
         className={cn("relative flex shrink-0 items-center border-b border-r bg-muted font-semibold", frozen && "sticky z-10", i === frozenCols - 1 && "border-r-2 border-r-primary/40")}
-        style={{ width: widthOf(i), ...(frozen ? { left: ROW_HEAD + left[i]! } : {}), ...(active ? { boxShadow: `inset 0 0 0 999px ${SELECT_TINT}` } : {}) }}
+        style={{
+          width: widthOf(i),
+          ...(frozen ? { left: ROW_HEAD + left[i]! } : {}),
+          ...(active ? { boxShadow: `inset 0 0 0 999px ${SELECT_TINT}` } : col.color ? { boxShadow: `inset 0 -3px 0 0 ${TINT[col.color].replace(/[\d.]+\)$/, "0.9)")}` } : {}),
+        }}
       >
         <button
           draggable
@@ -666,10 +698,12 @@ export function SheetGrid(p: GridProps) {
               setFocus({ r: Math.max(0, p.rowCount - 1), c: i });
             }
           }}
-          title={`${col.def.label}${col.def.hint ? ` — ${col.def.hint}` : ""}${col.def.editable ? "" : " (filled automatically)"}. Drag to move.`}
+          title={`${col.def.label}${col.def.description ? ` — ${col.def.description}` : col.def.hint ? ` — ${col.def.hint}` : ""}${col.def.editable ? "" : " (filled automatically)"}${col.def.managersOnly ? " (only the brand owner changes it)" : ""}. Drag to move.`}
           className="flex min-w-0 flex-1 items-center gap-1 px-2 text-left"
         >
           <span className="truncate">{col.def.label}</span>
+          {col.def.required && <span className="shrink-0 text-destructive" aria-label="required">*</span>}
+          {!col.def.editable && col.def.kind !== "formula" && <Lock className="size-3 shrink-0 opacity-40" aria-label="filled automatically" />}
           {sort && (
             <span className="flex shrink-0 items-center text-primary">
               {sort.dir === "asc" ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />}
@@ -745,14 +779,18 @@ const GridRowView = memo(function GridRowView(props: RowProps) {
   const grid = api.current.grid;
   const formats = item.kind === "loading" ? null : grid.formatOf(item);
   const archived = item.kind === "lead" && !!item.row.archivedAt;
+  const groupLabel = grid.groupStart?.(r) ?? null;
+  const groupEdge = groupLabel !== null && r > 0;
 
   const cell = (i: number, frozen: boolean) => {
     const col = cols[i]!;
     const selected = i >= props.selC0 && i <= props.selC1;
     const active = props.activeC === i;
     const editing = props.editC === i;
-    const tint = formats?.get(col.def.key) ?? formats?.get("*");
-    const shadows = [active ? ACTIVE_RING : "", selected && !active ? `inset 0 0 0 999px ${SELECT_TINT}` : "", tint ? `inset 0 0 0 999px ${FORMAT_TINT[tint]}` : ""].filter(Boolean);
+    const style = formats?.get(col.def.key) ?? formats?.get("*");
+    const tint = style?.fill ?? col.color ?? null;
+    const shadows = [active ? ACTIVE_RING : "", selected && !active ? `inset 0 0 0 999px ${SELECT_TINT}` : "", tint ? `inset 0 0 0 999px ${TINT[tint]}` : ""].filter(Boolean);
+    const Icon = style?.icon ? FORMAT_ICON[style.icon] : null;
     return (
       <div
         key={col.def.key}
@@ -769,9 +807,12 @@ const GridRowView = memo(function GridRowView(props: RowProps) {
           "relative flex shrink-0 cursor-cell items-center border-b border-r bg-background px-2",
           frozen && "sticky z-10",
           i === frozenCols - 1 && "border-r-2 border-r-primary/40",
-          (col.def.kind === "number" || col.def.key === "score") && "justify-end tabular-nums",
+          ["number", "currency", "percent"].includes(col.def.kind) && "justify-end tabular-nums",
           editing && "p-0",
           archived && "text-muted-foreground",
+          style?.text && TEXT_TONE[style.text],
+          style?.bold && "font-semibold",
+          groupEdge && "border-t-2 border-t-primary/60",
         )}
         style={{ width: col.width, ...(frozen ? { left: ROW_HEAD + left[i]! } : {}), ...(shadows.length ? { boxShadow: shadows.join(", ") } : {}) }}
       >
@@ -780,7 +821,10 @@ const GridRowView = memo(function GridRowView(props: RowProps) {
         ) : item.kind === "loading" ? (
           <span className="h-2.5 w-3/4 animate-pulse rounded bg-muted" />
         ) : (
-          <CellContent item={item} def={col.def} grid={grid} />
+          <>
+            {Icon && <Icon className="mr-1 size-3.5 shrink-0" aria-hidden />}
+            <CellContent item={item} def={col.def} grid={grid} />
+          </>
         )}
         {props.fillC === i && (
           <span
@@ -800,6 +844,7 @@ const GridRowView = memo(function GridRowView(props: RowProps) {
       role="row"
       aria-rowindex={r + 2}
       aria-selected={props.checked}
+      title={groupLabel ? `Group: ${groupLabel}` : undefined}
       className={cn("group flex", sticky && "sticky z-20")}
       style={{ height: ROW_H, width: totalW, ...(sticky ? { top: HEAD_H + r * ROW_H } : {}) }}
     >
@@ -810,6 +855,7 @@ const GridRowView = memo(function GridRowView(props: RowProps) {
           "sticky left-0 z-10 flex shrink-0 cursor-pointer items-center justify-between gap-1 border-b border-r bg-muted px-1.5 text-[11px] text-muted-foreground",
           (props.checked || props.selC0 === 0 && props.selC1 === cols.length - 1) && "text-foreground",
           sticky && "border-b-2 border-b-primary/40",
+          groupEdge && "border-t-2 border-t-primary/60",
         )}
         style={{ width: ROW_HEAD, ...(props.checked ? { boxShadow: "inset 0 0 0 999px hsl(var(--primary) / 0.22)" } : {}) }}
       >
@@ -859,48 +905,84 @@ const GridRowView = memo(function GridRowView(props: RowProps) {
 
 /* --------------------------------- cells ----------------------------------- */
 
-const STAGE_TONE: Record<string, string> = {
-  new: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-  engaged: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  qualified: "bg-amber-500/20 text-amber-800 dark:text-amber-300",
-  site_visit: "bg-orange-500/15 text-orange-700 dark:text-orange-300",
-  won: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  lost: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-400",
-};
-const PRIORITY_TONE: Record<string, string> = {
-  high: "bg-red-500/15 text-red-700 dark:text-red-300",
-  medium: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-  low: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-400",
-};
+const PRIORITY_TONE: Record<string, CrmColor> = { high: "red", medium: "amber", low: "gray" };
+
+function Chip({ tone, children }: { tone: CrmColor; children: React.ReactNode }) {
+  return <span data-text className={cn("truncate rounded px-1.5 py-0.5 text-xs font-medium", TONE[tone])}>{children}</span>;
+}
 
 function CellContent({ item, def, grid }: { item: Exclude<GridItem, { kind: "loading" }>; def: CrmSheetColumnDef; grid: GridProps }) {
   const text = grid.textAt(item, def);
   const raw = grid.rawAt(item, def);
+  if (def.kind === "checkbox")
+    return (
+      <span data-text role="checkbox" aria-checked={raw === "true"} className={cn("grid size-4 place-items-center rounded border text-[11px] leading-none", raw === "true" && "border-primary bg-primary text-primary-foreground")}>
+        {raw === "true" ? "✓" : ""}
+      </span>
+    );
   if (!text) {
     if (def.key === "owner" && item.kind === "lead") return <span className="truncate text-muted-foreground">Unassigned</span>;
     if (def.key === "notes" && item.kind === "lead") return <span className="truncate text-muted-foreground/60">Add a note…</span>;
+    if (def.key === "nextAction" && item.kind === "lead" && item.row.stage !== "won" && item.row.stage !== "lost") return <span className="truncate text-muted-foreground/60">What&apos;s next?</span>;
     return null;
   }
-  if (def.key === "stage") return <span data-text className={cn("truncate rounded px-1.5 py-0.5 text-xs font-medium", STAGE_TONE[raw])}>{text}</span>;
-  if (def.key === "priority") return <span data-text className={cn("truncate rounded px-1.5 py-0.5 text-xs font-medium", PRIORITY_TONE[raw])}>{text}</span>;
-  if (def.key === "score") {
-    const n = Number(raw);
-    return <span data-text className={cn("font-semibold", n >= 70 ? "text-red-700 dark:text-red-300" : n >= 40 ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}>{n >= 70 ? "🔥 " : ""}{text}</span>;
+  const tone = grid.toneOf(def, raw, item);
+  if (def.key === "temperature" && tone) {
+    const manual = item.kind === "lead" && item.row.temperatureManual;
+    return <Chip tone={tone}>{text}{manual ? " *" : ""}</Chip>;
   }
-  if (def.key === "followUp" && item.kind === "lead") {
-    const closed = item.row.stage === "won" || item.row.stage === "lost";
-    const due = closed ? "" : raw < grid.today ? "overdue" : raw === grid.today ? "today" : "";
-    return <span data-text className={cn("truncate tabular-nums", due === "overdue" && "font-semibold text-destructive", due === "today" && "font-semibold text-primary")}>{due === "today" ? "Today" : text}</span>;
-  }
-  if (def.kind === "tags") {
+  if (def.key === "score" && item.kind === "lead") {
     return (
-      <span data-text className="flex min-w-0 gap-1 overflow-hidden">
-        {text.split(", ").map((t) => (
-          <span key={t} className="shrink-0 rounded bg-muted px-1.5 text-xs">{t}</span>
-        ))}
+      <span data-text title={item.row.scoreManual ? `Set by hand (rules say ${item.row.autoScore ?? "–"})` : "Worked out from the scoring rules"} className="font-semibold tabular-nums">
+        {text}
+        {item.row.scoreManual && <span className="text-muted-foreground"> *</span>}
       </span>
     );
   }
+  if (def.key === "priority") return <Chip tone={tone ?? PRIORITY_TONE[raw] ?? "gray"}>{text}</Chip>;
+  if (tone && ["select", "status"].includes(def.kind)) return <Chip tone={tone}>{text}</Chip>;
+  if (def.key === "followUp" && item.kind === "lead") {
+    const closed = item.row.stage === "won" || item.row.stage === "lost";
+    const due = closed ? "" : raw < grid.today ? "overdue" : raw === grid.today ? "today" : "";
+    return (
+      <span data-text className={cn("truncate tabular-nums", due === "overdue" && cn("font-semibold", TEXT_TONE[grid.overdueColor]), due === "today" && "font-semibold text-primary")}>
+        {due === "overdue" ? `⚠ ${text}` : due === "today" ? "Today" : text}
+      </span>
+    );
+  }
+  if (def.kind === "tags" || def.kind === "multiselect") {
+    return (
+      <span data-text className="flex min-w-0 gap-1 overflow-hidden">
+        {text.split(", ").map((t) => {
+          const c = grid.toneOf(def, t, item);
+          return <span key={t} className={cn("shrink-0 rounded px-1.5 text-xs", c ? TONE[c] : "bg-muted")}>{t}</span>;
+        })}
+      </span>
+    );
+  }
+  if (def.kind === "rating") {
+    const n = Number(raw) || 0;
+    return (
+      <span data-text aria-label={`${n} of ${def.maxRating ?? 5}`} className="flex items-center gap-px text-amber-500">
+        {Array.from({ length: def.maxRating ?? 5 }, (_, i) => <Star key={i} className={cn("size-3.5", i < n ? "fill-current" : "opacity-25")} />)}
+      </span>
+    );
+  }
+  if (def.kind === "url" && /^https?:\/\//i.test(raw)) {
+    return (
+      <a data-text href={raw} target="_blank" rel="noreferrer noopener" onPointerDown={(e) => e.stopPropagation()} className="flex min-w-0 items-center gap-1 truncate text-primary underline">
+        <span className="truncate">{text.replace(/^https?:\/\//i, "")}</span>
+        <ExternalLink className="size-3 shrink-0" />
+      </a>
+    );
+  }
+  if (def.kind === "email") return <span data-text className="truncate text-primary">{text}</span>;
+  if (def.kind === "currency") {
+    const n = Number(raw);
+    return <span data-text className="truncate tabular-nums">{Number.isFinite(n) ? n.toLocaleString(undefined, { style: "currency", currency: def.currency ?? "INR", maximumFractionDigits: 0 }) : text}</span>;
+  }
+  if (def.kind === "link") return <span data-text className="truncate font-mono text-xs text-primary">{text}</span>;
+  if (def.kind === "formula") return <span data-text title={def.formula} className="truncate italic tabular-nums">{text}</span>;
   if (def.key === "id") return <span data-text className="truncate font-mono text-xs text-muted-foreground">{text}</span>;
   return (
     <span data-text title={text.length > 30 ? text : undefined} className={cn("truncate", (def.kind === "phone" || def.kind === "date" || def.kind === "datetime") && "tabular-nums")}>
@@ -919,15 +1001,16 @@ function CellEditor({ def, members, initial, onDone }: { def: CrmSheetColumnDef;
     done.current = true;
     onDone(v, move);
   };
+  const long = def.kind === "long_text";
   const common = {
     autoFocus: true,
     "aria-label": def.label,
-    className: "h-full w-full min-w-0 bg-background px-1.5 text-[13px] outline-none ring-2 ring-inset ring-primary",
+    className: cn("h-full w-full min-w-0 bg-background px-1.5 text-[13px] outline-none ring-2 ring-inset ring-primary", long && "absolute left-0 top-0 z-30 h-28 w-[max(100%,320px)] resize-none py-1 shadow-lg"),
     onBlur: () => finish(value, "none"),
     onKeyDown: (e: React.KeyboardEvent) => {
       keyed.current = true;
       e.stopPropagation();
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !(long && e.altKey)) {
         e.preventDefault();
         finish(value, e.ctrlKey || e.metaKey ? "fill" : e.shiftKey ? "up" : "down");
       } else if (e.key === "Tab") {
@@ -940,9 +1023,15 @@ function CellEditor({ def, members, initial, onDone }: { def: CrmSheetColumnDef;
     },
   };
 
-  if (def.kind === "select") {
-    const options: [string, string][] =
-      def.key === "owner" ? [["", "Unassigned"], ...members.map((m): [string, string] => [m.id, m.name])] : [...(def.key === "stage" || def.key === "source" ? [] : [["", "—"] as [string, string]]), ...def.options.map((o): [string, string] => [o.value, o.label])];
+  const picks: [string, string][] | null =
+    def.key === "owner" || def.kind === "user"
+      ? [["", "Unassigned"], ...members.map((m): [string, string] => [m.id, m.name])]
+      : def.kind === "select" || def.kind === "status"
+        ? [...(["stage", "source", "pipeline", "pipelineStage"].includes(def.key) ? [] : [["", "—"] as [string, string]]), ...def.options.map((o): [string, string] => [o.value, o.label])]
+        : def.kind === "rating"
+          ? [["", "No rating"], ...Array.from({ length: def.maxRating ?? 5 }, (_, i): [string, string] => [String(i + 1), "★".repeat(i + 1)])]
+          : null;
+  if (picks) {
     return (
       <select
         {...common}
@@ -956,22 +1045,48 @@ function CellEditor({ def, members, initial, onDone }: { def: CrmSheetColumnDef;
           if (!keyed.current) finish(e.target.value, "stay");
         }}
       >
-        {options.map(([v, label]) => (
+        {!picks.some(([v]) => v === value) && value && <option value={value}>{value}</option>}
+        {picks.map(([v, label]) => (
           <option key={v} value={v}>{label}</option>
         ))}
       </select>
     );
   }
+  if (long) {
+    return (
+      <textarea
+        {...common}
+        value={value}
+        maxLength={4000}
+        placeholder="Enter saves · Alt+Enter for a new line"
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            const t = e.currentTarget;
+            const at = t.selectionStart;
+            setValue(value.slice(0, at) + "\n" + value.slice(t.selectionEnd));
+            return;
+          }
+          common.onKeyDown(e);
+        }}
+      />
+    );
+  }
+  const numeric = ["number", "currency", "percent"].includes(def.kind) || def.key === "score" || def.key === "followUpEvery";
   return (
     <input
       {...common}
       value={value}
-      type={def.kind === "date" ? "date" : def.kind === "email" ? "email" : def.kind === "phone" ? "tel" : "text"}
-      inputMode={def.kind === "number" ? "decimal" : def.kind === "phone" ? "tel" : undefined}
-      placeholder={def.kind === "notes" ? "Add a note… (Enter saves)" : def.kind === "tags" ? "tag, another tag" : undefined}
+      type={def.kind === "date" ? "date" : def.kind === "datetime" && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value || "2000-01-01T00:00") ? "datetime-local" : def.kind === "email" ? "email" : def.kind === "phone" ? "tel" : def.kind === "url" ? "url" : "text"}
+      inputMode={numeric ? "decimal" : def.kind === "phone" ? "tel" : undefined}
+      placeholder={
+        def.kind === "notes" ? "Add a note… (Enter saves)" : def.kind === "tags" || def.kind === "multiselect" ? "one, another" : def.kind === "link" ? "L-123" : def.kind === "file" ? "https://… (link to the file)" : undefined
+      }
       maxLength={def.kind === "notes" ? 2000 : 500}
       onFocus={(e) => {
-        if (def.kind !== "date") e.target.setSelectionRange(e.target.value.length, e.target.value.length);
+        if (!["date", "datetime", "email", "url"].includes(def.kind)) e.target.setSelectionRange(e.target.value.length, e.target.value.length);
       }}
       onChange={(e) => setValue(e.target.value)}
     />

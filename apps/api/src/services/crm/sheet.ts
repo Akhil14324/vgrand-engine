@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, prisma, type CrmLead } from "@catgpt/db";
+import { Prisma, prisma } from "@catgpt/db";
 import {
   CRM_SHEET_MAX_VIEWS,
   crmSheetViewConfigSchema,
@@ -13,8 +13,14 @@ import {
   sheetRawValue,
   sheetTextValue,
   toCsv,
+  NUMERIC_KINDS,
   type CrmAuditEventDto,
+  type CrmCategory,
   type CrmColumn,
+  type CrmPipelineDto,
+  type CrmSettings,
+  type CrmSheetGroupDto,
+  type crmSheetGroupsSchema,
   type CrmLeadUpdateInput,
   type CrmMemberDto,
   type CrmPriority,
@@ -55,11 +61,16 @@ import {
   crmChanged,
   duplicatePhone,
   fromDay,
+  leadsCreated,
+  linkedLabels,
   members,
+  systemBrand,
   toLeadDto,
   type CrmBrand,
+  type CrmVia,
 } from "./service.js";
-import { orderSql, sortsByOwner, whereSql } from "./sheet-query.js";
+import { prepareBrand, refreshQuietly } from "./intel.js";
+import { duplicateCountsSql, groupSql, orderSql, sortsByOwner, whereSql } from "./sheet-query.js";
 
 /*
  * The Sheets View's backend. Same CrmLead rows and the same rules as the CRM View
@@ -68,18 +79,45 @@ import { orderSql, sortsByOwner, whereSql } from "./sheet-query.js";
  * checked here again, whatever the browser already checked.
  */
 
-interface Ctx {
+export interface Ctx {
   brand: CrmBrand;
   people: CrmMemberDto[];
   brandCols: CrmColumn[];
   defs: CrmSheetColumnDef[];
+  settings: CrmSettings;
+  pipelines: CrmPipelineDto[];
+  categories: CrmCategory[];
+  /** lead number → id, for "L-123" typed into linked-lead cells (filled by resolveLinks) */
+  links: Map<number, string>;
+}
+
+async function contextFor(brand: CrmBrand): Promise<Ctx> {
+  const [people, brandCols, { pipelines, settings }] = await Promise.all([members(brand), brandColumns(brand.id), prepareBrand(brand.id)]);
+  const defs = sheetColumnDefs(brandCols, { categories: settings.categories, pipelines, settings });
+  return { brand, people, brandCols, defs, settings, pipelines, categories: settings.categories, links: new Map() };
 }
 
 async function sheetContext(userId: string, brandId: string, opts: { manage?: boolean } = {}): Promise<Ctx> {
-  const brand = await crmBrand(userId, brandId, opts);
-  const [people, brandCols] = await Promise.all([members(brand), brandColumns(brandId)]);
-  return { brand, people, brandCols, defs: sheetColumnDefs(brandCols) };
+  return contextFor(await crmBrand(userId, brandId, opts));
 }
+
+/** The sheet as automations see it (no user). */
+export async function systemSheetContext(brandId: string): Promise<Ctx> {
+  return contextFor(await systemBrand(brandId));
+}
+
+/** Looks up the lead numbers typed as "L-123" into linked-lead cells, so parseValues can store their ids. */
+async function resolveLinks(ctx: Ctx, valueSets: Record<string, string>[]): Promise<void> {
+  const linkKeys = new Set(ctx.brandCols.filter((c) => c.type === "link").map((c) => c.key));
+  if (!linkKeys.size) return;
+  const numbers = new Set<number>();
+  for (const values of valueSets) for (const [k, v] of Object.entries(values)) if (linkKeys.has(k) && /^\s*l-?\d+\s*$/i.test(v)) numbers.add(Number(v.replace(/\D/g, "")));
+  if (!numbers.size) return;
+  const found = await prisma.crmLead.findMany({ where: { brandId: ctx.brand.id, number: { in: [...numbers] } }, select: { id: true, number: true } });
+  for (const l of found) ctx.links.set(l.number, l.id);
+}
+
+const filterCtx = (ctx: Ctx, today: string, me: string) => ({ today, me, inactiveDays: ctx.settings.inactiveDays, highValue: ctx.settings.highValue });
 
 /* ---------------------------------- rows ----------------------------------- */
 
@@ -92,18 +130,45 @@ async function lastNotes(ids: string[]): Promise<Map<string, { text: string; cre
   return new Map(notes.map((n) => [n.leadId, n]));
 }
 
-function toRows(leads: CrmLead[], people: CrmMemberDto[], notes: Map<string, { text: string; createdAt: Date }>): CrmSheetRowDto[] {
-  return leads.map((l) => {
-    const n = notes.get(l.id);
-    return { ...toLeadDto(l, people), lastNote: n?.text ?? null, lastNoteAt: n?.createdAt.toISOString() ?? null };
-  });
+/** Next booked visit or meeting per phone. */
+async function nextMeetings(brandId: string, phones: string[]): Promise<Map<string, Date>> {
+  if (!phones.length) return new Map();
+  const rows = await prisma.$queryRaw<{ phone: string; next: Date }[]>`
+    SELECT "phone", min("slotAt") AS next FROM "SiteVisit"
+    WHERE "brandId" = ${brandId} AND "phone" IN (${Prisma.join(phones)}) AND "status" = 'booked' AND "slotAt" >= now() - interval '1 hour'
+    GROUP BY "phone"`;
+  return new Map(rows.map((r) => [r.phone, r.next]));
 }
 
-/** Leads by id (of this brand only), in the order asked. */
-async function rowsByIds(brandId: string, ids: string[], people: CrmMemberDto[]): Promise<CrmSheetRowDto[]> {
+/** Leads by id (of this brand only), in the order asked, with their latest note, duplicates and next meeting. */
+async function rowsByIds(brandId: string, ids: string[], people: CrmMemberDto[], brandCols?: CrmColumn[]): Promise<CrmSheetRowDto[]> {
   if (!ids.length) return [];
-  const [leads, notes] = await Promise.all([prisma.crmLead.findMany({ where: { brandId, id: { in: ids } } }), lastNotes(ids)]);
-  const byId = new Map(toRows(leads, people, notes).map((r) => [r.id, r]));
+  const leads = await prisma.crmLead.findMany({ where: { brandId, id: { in: ids } } });
+  const phones = [...new Set(leads.map((l) => l.phone).filter((p): p is string => !!p))];
+  const [notes, dups, meetings, cols] = await Promise.all([
+    lastNotes(ids),
+    prisma.$queryRaw<{ id: string; d: number }[]>(duplicateCountsSql(brandId, ids)),
+    nextMeetings(brandId, phones),
+    brandCols ? Promise.resolve(brandCols) : brandColumns(brandId),
+  ]);
+  const dupBy = new Map(dups.map((d) => [d.id, d.d]));
+  const linked = await linkedLabels(brandId, leads, cols, people);
+  const byId = new Map(
+    leads.map((l): [string, CrmSheetRowDto] => {
+      const n = notes.get(l.id);
+      return [
+        l.id,
+        {
+          ...toLeadDto(l, people),
+          lastNote: n?.text ?? null,
+          lastNoteAt: n?.createdAt.toISOString() ?? null,
+          duplicates: dupBy.get(l.id) ?? 0,
+          nextMeetingAt: l.phone ? (meetings.get(l.phone)?.toISOString() ?? null) : null,
+          linked,
+        },
+      ];
+    }),
+  );
   return ids.map((id) => byId.get(id)).filter((r): r is CrmSheetRowDto => !!r);
 }
 
@@ -116,19 +181,46 @@ export async function sheetMeta(userId: string, brandId: string): Promise<CrmShe
     prisma.crmLead.count({ where: { brandId, archivedAt: null } }),
     prisma.crmLead.count({ where: { brandId, archivedAt: { not: null } } }),
   ]);
-  return { columns: ctx.defs, brandColumns: ctx.brandCols, members: ctx.people, me: userId, canManage: ctx.brand.canManage, views, counts: { active, archived } };
+  return {
+    columns: ctx.defs,
+    brandColumns: ctx.brandCols,
+    members: ctx.people,
+    me: userId,
+    canManage: ctx.brand.canManage,
+    views,
+    counts: { active, archived },
+    settings: ctx.settings,
+    pipelines: ctx.pipelines,
+  };
 }
 
 /** One window of the sheet: filtered, searched and sorted in the database, never the whole table. */
 export async function querySheet(userId: string, input: CrmSheetQuery): Promise<CrmSheetPageDto> {
   const ctx = await sheetContext(userId, input.brandId);
-  const where = whereSql({ ...input, me: userId }, ctx.defs);
-  const join = sortsByOwner(input.sort) ? Prisma.sql`LEFT JOIN "User" u ON u."id" = l."ownerId"` : Prisma.empty;
+  const where = whereSql({ ...input, ...filterCtx(ctx, input.today, userId) }, ctx.defs);
+  const group = input.groupBy ? groupSql(input.groupBy, ctx.defs) : null;
+  const sort = group ? [group.sort, ...input.sort.filter((x) => x.key !== input.groupBy)] : input.sort;
+  const join = sortsByOwner(sort) ? Prisma.sql`LEFT JOIN "User" u ON u."id" = l."ownerId"` : Prisma.empty;
   const [ids, counted] = await Promise.all([
-    prisma.$queryRaw<{ id: string }[]>`SELECT l."id" FROM "CrmLead" l ${join} WHERE ${where} ORDER BY ${orderSql(input.sort, ctx.defs)} LIMIT ${input.limit} OFFSET ${input.offset}`,
+    prisma.$queryRaw<{ id: string }[]>`SELECT l."id" FROM "CrmLead" l ${join} WHERE ${where} ORDER BY ${orderSql(sort, ctx.defs)} LIMIT ${input.limit} OFFSET ${input.offset}`,
     prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "CrmLead" l WHERE ${where}`,
   ]);
-  return { rows: await rowsByIds(input.brandId, ids.map((r) => r.id), ctx.people), offset: input.offset, total: counted[0]?.n ?? 0 };
+  return { rows: await rowsByIds(input.brandId, ids.map((r) => r.id), ctx.people, ctx.brandCols), offset: input.offset, total: counted[0]?.n ?? 0 };
+}
+
+/** The groups of a grouped view, in row order, with their sizes (the grid draws a header per group). */
+export async function sheetGroups(userId: string, input: z.output<typeof crmSheetGroupsSchema>): Promise<{ groups: CrmSheetGroupDto[] }> {
+  const ctx = await sheetContext(userId, input.brandId);
+  const group = groupSql(input.groupBy, ctx.defs);
+  if (!group) throw badRequest("Rows can't be grouped by that column");
+  const where = whereSql({ ...input, ...filterCtx(ctx, input.today, userId) }, ctx.defs);
+  const sort = [group.sort, ...input.sort.filter((x) => x.key !== input.groupBy)];
+  const join = sortsByOwner(sort) ? Prisma.sql`LEFT JOIN "User" u ON u."id" = l."ownerId"` : Prisma.empty;
+  const rows = await prisma.$queryRaw<{ g: string; n: number }[]>`
+    SELECT g, count(*)::int AS n FROM (
+      SELECT ${group.value} AS g, row_number() OVER (ORDER BY ${orderSql(sort, ctx.defs)}) AS rn FROM "CrmLead" l ${join} WHERE ${where}
+    ) t GROUP BY g ORDER BY min(rn) LIMIT 500`;
+  return { groups: rows.map((r) => ({ value: r.g, count: r.n })) };
 }
 
 const CHANGES_MAX = 300;
@@ -150,7 +242,7 @@ export async function sheetChanges(userId: string, brandId: string, since: strin
   });
   return {
     now: now.toISOString(),
-    rows: await rowsByIds(brandId, changed.slice(0, CHANGES_MAX).map((r) => r.id), ctx.people),
+    rows: await rowsByIds(brandId, changed.slice(0, CHANGES_MAX).map((r) => r.id), ctx.people, ctx.brandCols),
     deleted,
     more: changed.length > CHANGES_MAX,
   };
@@ -161,7 +253,7 @@ export async function sheetChanges(userId: string, brandId: string, since: strin
 type Parsed = { input: CrmLeadUpdateInput; note?: string; errors: string[]; values: Record<string, string> };
 
 /** Text per column → a checked change for applyLeadUpdate, with the stored form of each value. */
-function parseValues(values: Record<string, string>, ctx: Ctx, today: string): Parsed {
+export function parseValues(values: Record<string, string>, ctx: Ctx, today: string, opts: { via?: CrmVia } = {}): Parsed {
   const input: CrmLeadUpdateInput = {};
   const errors: string[] = [];
   const clean: Record<string, string> = {};
@@ -173,12 +265,26 @@ function parseValues(values: Record<string, string>, ctx: Ctx, today: string): P
       continue;
     }
     const custom = def.custom ? ctx.brandCols.find((c) => c.key === key) : undefined;
-    const parsed = custom ? parseCustomInput(custom, text, today) : parseSheetInput(def, text, { members: ctx.people, today });
+    // Read-only custom columns take values from imports and automations.
+    const asDef = custom?.readOnly && opts.via ? { ...custom, readOnly: false } : custom;
+    if (custom?.readOnly && !opts.via) {
+      errors.push(`"${custom.label}" is read-only: only imports and automations change it`);
+      continue;
+    }
+    const parsed = asDef ? parseCustomInput(asDef, text, today, ctx.people) : parseSheetInput(def, text, { members: ctx.people, today });
     if (!parsed.ok) {
       errors.push(parsed.error);
       continue;
     }
-    const v = parsed.value;
+    let v = parsed.value;
+    if (custom?.type === "link" && /^L-\d+$/.test(v)) {
+      const id = ctx.links.get(Number(v.slice(2)));
+      if (!id) {
+        errors.push(`There is no lead ${v} in this brand`);
+        continue;
+      }
+      v = id;
+    }
     clean[key] = v;
     switch (key) {
       case "name": input.name = v; break;
@@ -193,6 +299,20 @@ function parseValues(values: Record<string, string>, ctx: Ctx, today: string): P
       case "lastContacted": input.lastContactedOn = v || null; break;
       case "notes": note = v; break;
       case "tags": input.tags = parseTags(v); break;
+      case "temperature": input.temperature = v || null; break;
+      case "score": input.score = v === "" ? null : Number(v); break;
+      case "pipeline": input.pipelineId = v; break;
+      case "pipelineStage": {
+        // A stage id belongs to one pipeline: moving to it moves the lead to that pipeline.
+        const owner = ctx.pipelines.find((p) => p.stages.some((st) => st.id === v) && (!input.pipelineId || p.id === input.pipelineId));
+        if (owner && !input.pipelineId) input.pipelineId = owner.id;
+        input.pipelineStage = v;
+        break;
+      }
+      case "dealValue": input.dealValue = v === "" ? null : Number(v); break;
+      case "expectedClose": input.expectedCloseOn = v || null; break;
+      case "nextAction": input.nextAction = v; break;
+      case "followUpEvery": input.followUpEveryDays = v === "" ? null : Number(v); break;
       default:
         if (isFieldKey(key)) input.fields = { ...input.fields, [key]: v };
         else if (isCustomColumn(key)) input.custom = { ...input.custom, [key]: v };
@@ -227,7 +347,8 @@ export async function updateSheet(userId: string, input: CrmSheetUpdateInput): P
     merged.set(e.id, m);
   }
   const ids = [...merged.keys()];
-  const current = new Map((await rowsByIds(ctx.brand.id, ids, ctx.people)).map((r) => [r.id, r]));
+  await resolveLinks(ctx, [...merged.values()].map((m) => m.values));
+  const current = new Map((await rowsByIds(ctx.brand.id, ids, ctx.people, ctx.brandCols)).map((r) => [r.id, r]));
   const leads = new Map((await prisma.crmLead.findMany({ where: { brandId: ctx.brand.id, id: { in: ids } } })).map((l) => [l.id, l]));
 
   const results = await mapConcurrent(ids, 6, async (id): Promise<CrmSheetEditResult> => {
@@ -250,7 +371,7 @@ export async function updateSheet(userId: string, input: CrmSheetUpdateInput): P
       return { id, ok: false, error: `Someone else changed ${names} of this lead meanwhile. Your change wasn't saved.`, conflicts, row };
     }
     try {
-      await applyLeadUpdate(userId, lead, ctx.brand, parsed.input, { note: parsed.note, columns: ctx.brandCols, silent: true });
+      await applyLeadUpdate(userId, lead, ctx.brand, parsed.input, { note: parsed.note, columns: ctx.brandCols, silent: true, refresh: ids.length === 1 });
       return { id, ok: true };
     } catch (err) {
       if (err instanceof HttpError) return { id, ok: false, error: err.message, row };
@@ -259,7 +380,9 @@ export async function updateSheet(userId: string, input: CrmSheetUpdateInput): P
   });
 
   const saved = results.filter((r) => r.ok).map((r) => r.id);
-  const fresh = new Map((await rowsByIds(ctx.brand.id, saved, ctx.people)).map((r) => [r.id, r]));
+  // Scores of a bulk edit are worked out together.
+  if (saved.length && ids.length > 1) await refreshQuietly(ctx.brand.id, saved, { by: userId, silent: true });
+  const fresh = new Map((await rowsByIds(ctx.brand.id, saved, ctx.people, ctx.brandCols)).map((r) => [r.id, r]));
   for (const r of results) if (r.ok) r.row = fresh.get(r.id);
   if (saved.length) {
     if (saved.length > 1) await crmAudit(ctx.brand.id, userId, "bulk_update", saved.length, { columns: [...new Set(input.edits.flatMap((e) => Object.keys(e.values)))] });
@@ -276,13 +399,22 @@ interface NewLead {
 }
 
 /** A new lead from sheet values, or why it can't be made. Doesn't touch the database. */
-function newLead(values: Record<string, string>, ctx: Ctx, today: string, defaults: Record<string, string>): NewLead | { error: string } {
-  const parsed = parseValues({ ...defaults, ...values }, ctx, today);
+function newLead(values: Record<string, string>, ctx: Ctx, today: string, defaults: Record<string, string>, via?: CrmVia): NewLead | { error: string } {
+  // Column defaults fill what wasn't given.
+  const colDefaults = Object.fromEntries(ctx.defs.filter((d) => d.defaultValue && d.editable).map((d) => [d.key, d.defaultValue!]));
+  const all = { ...colDefaults, ...defaults, ...values };
+  const parsed = parseValues(all, ctx, today, { via });
   if (parsed.errors.length) return { error: parsed.errors.join(". ") };
+  const missing = ctx.defs.filter((d) => d.required && d.editable && d.kind !== "formula" && !(all[d.key] ?? "").trim());
+  if (missing.length) return { error: `Fill in ${missing.map((d) => `"${d.label}"`).join(", ")}` };
   const i = parsed.input;
   const phone = i.phone ? normalizePhone(i.phone) : null;
   if (i.phone && !phone) return { error: "That phone number isn't valid" };
   if (!i.name && !phone) return { error: "Enter a name or a phone number" };
+  const pipeline = (i.pipelineId && ctx.pipelines.find((p) => p.id === i.pipelineId)) || ctx.pipelines.find((p) => p.isDefault) || ctx.pipelines[0];
+  const stageDef = i.pipelineStage ? pipeline?.stages.find((st) => st.id === i.pipelineStage) : undefined;
+  if (i.pipelineStage && !stageDef) return { error: "That pipeline stage isn't in the lead's pipeline" };
+  if (i.temperature && !ctx.categories.some((c) => c.key === i.temperature)) return { error: "That temperature doesn't exist" };
   return {
     note: parsed.note,
     data: {
@@ -293,7 +425,19 @@ function newLead(values: Record<string, string>, ctx: Ctx, today: string, defaul
       email: i.email || null,
       company: i.company || null,
       source: i.source ?? "other",
-      stage: i.stage ?? "new",
+      stage: stageDef?.base ?? i.stage ?? "new",
+      pipelineId: stageDef ? pipeline!.id : null,
+      pipelineStage: stageDef?.id ?? null,
+      stageChangedAt: new Date(),
+      closedAt: stageDef?.base === "won" || stageDef?.base === "lost" || i.stage === "won" || i.stage === "lost" ? new Date() : null,
+      temperature: i.temperature ?? null,
+      temperatureManual: !!i.temperature,
+      score: i.score ?? null,
+      scoreManual: i.score != null,
+      dealValue: i.dealValue ?? null,
+      expectedCloseOn: fromDay(i.expectedCloseOn ?? null),
+      nextAction: i.nextAction || null,
+      followUpEveryDays: i.followUpEveryDays ?? null,
       priority: i.priority ?? null,
       ownerId: i.ownerId ?? null,
       followUpOn: fromDay(i.followUpOn ?? null),
@@ -307,17 +451,22 @@ function newLead(values: Record<string, string>, ctx: Ctx, today: string, defaul
 
 type Known = { id: string; number: number; name: string | null; phone: string | null; email: string | null };
 
+/** Leads of the brand with one of these phones (same last 10 digits, so "+91…" and "0…" match) or emails. */
 async function knownLeads(brandId: string, phones: string[], emails: string[]): Promise<Known[]> {
   if (!phones.length && !emails.length) return [];
-  return prisma.crmLead.findMany({
-    where: { brandId, OR: [...(phones.length ? [{ phone: { in: phones } }] : []), ...(emails.length ? [{ email: { in: emails, mode: "insensitive" as const } }] : [])] },
-    select: { id: true, number: true, name: true, phone: true, email: true },
-  });
+  const tails = [...new Set(phones.map((p) => p.slice(-10)))];
+  const rows = await prisma.$queryRaw<Known[]>`
+    SELECT "id", "number", "name", "phone", "email" FROM "CrmLead" WHERE "brandId" = ${brandId} AND (
+      ${tails.length ? Prisma.sql`("phone" IS NOT NULL AND right("phone", 10) IN (${Prisma.join(tails)}))` : Prisma.sql`FALSE`}
+      OR ${emails.length ? Prisma.sql`lower("email") IN (${Prisma.join(emails.map((e) => e.toLowerCase()))})` : Prisma.sql`FALSE`})`;
+  return rows;
 }
+const tail = (phone: string) => phone.slice(-10);
 
 /** Rows typed or pasted into the sheet. Each is checked; a known phone or email is reported, not added twice. */
 export async function createSheetRows(userId: string, input: CrmSheetCreateInput): Promise<{ results: CrmSheetCreateResult[] }> {
   const ctx = await sheetContext(userId, input.brandId);
+  await resolveLinks(ctx, input.rows.map((r) => r.values));
   const built = input.rows.map((r) => ({ clientId: r.clientId, lead: newLead(r.values, ctx, input.today, { stage: "new", source: "other" }) }));
   const ok = built.flatMap((b) => ("data" in b.lead ? [b.lead.data] : []));
   const known = await knownLeads(
@@ -325,19 +474,19 @@ export async function createSheetRows(userId: string, input: CrmSheetCreateInput
     ok.map((d) => d.phone).filter((p): p is string => !!p),
     ok.map((d) => d.email).filter((e): e is string => !!e),
   );
-  const seenPhone = new Map(known.filter((k) => k.phone).map((k) => [k.phone!, k]));
+  const seenPhone = new Map(known.filter((k) => k.phone).map((k) => [tail(k.phone!), k]));
   const seenEmail = new Map(known.filter((k) => k.email).map((k) => [k.email!.toLowerCase(), k]));
 
   const results = await mapConcurrent(built, 4, async ({ clientId, lead: b }): Promise<CrmSheetCreateResult> => {
     if ("error" in b) return { clientId, ok: false, error: b.error };
-    const dup = (b.data.phone && seenPhone.get(b.data.phone)) || (b.data.email && seenEmail.get(b.data.email.toLowerCase()));
+    const dup = (b.data.phone && seenPhone.get(tail(b.data.phone))) || (b.data.email && seenEmail.get(b.data.email.toLowerCase()));
     if (dup) {
-      const same = b.data.phone && dup.phone === b.data.phone ? "phone number" : "email";
+      const same = b.data.phone && dup.phone && tail(dup.phone) === tail(b.data.phone) ? "phone number" : "email";
       return { clientId, ok: false, error: `A lead with this ${same} already exists (L-${dup.number})`, duplicateOf: { id: dup.id, number: dup.number, name: dup.name } };
     }
     // Claimed before the insert, so two rows of one paste can't both create it.
     const claim: Known = { id: "", number: 0, name: b.data.name ?? null, phone: b.data.phone ?? null, email: b.data.email ?? null };
-    if (b.data.phone) seenPhone.set(b.data.phone, claim);
+    if (b.data.phone) seenPhone.set(tail(b.data.phone), claim);
     if (b.data.email) seenEmail.set(b.data.email.toLowerCase(), claim);
     try {
       const made = await prisma.crmLead
@@ -360,7 +509,8 @@ export async function createSheetRows(userId: string, input: CrmSheetCreateInput
   });
 
   const ids = results.flatMap((r) => (r.ok && r.row ? [r.row.id] : []));
-  const rows = new Map((await rowsByIds(ctx.brand.id, ids, ctx.people)).map((r) => [r.id, r]));
+  await leadsCreated(ctx.brand.id, ids, userId);
+  const rows = new Map((await rowsByIds(ctx.brand.id, ids, ctx.people, ctx.brandCols)).map((r) => [r.id, r]));
   for (const r of results) if (r.ok && r.row) r.row = rows.get(r.row.id);
   if (ids.length) crmChanged(ctx.brand.id, { kind: "reload", by: userId });
   return { results };
@@ -416,17 +566,16 @@ export async function importSheet(userId: string, input: z.infer<typeof crmSheet
   };
   const allowed = new Set(importableColumns(ctx.defs).map((c) => c.key));
 
-  const built = input.rows.map((values, i) => {
-    const clean = Object.fromEntries(Object.entries(values).filter(([k, v]) => allowed.has(k) && v.trim()));
-    return { row: i + 1, values: clean, lead: newLead(clean, ctx, input.today, { stage: "new", source: "import" }) };
-  });
+  const cleaned = input.rows.map((values) => Object.fromEntries(Object.entries(values).filter(([k, v]) => allowed.has(k) && v.trim())));
+  await resolveLinks(ctx, cleaned);
+  const built = cleaned.map((clean, i) => ({ row: i + 1, values: clean, lead: newLead(clean, ctx, input.today, { stage: "new", source: "import" }, "import") }));
   const valid = built.flatMap((b) => ("data" in b.lead ? [b.lead.data] : []));
   const known = await knownLeads(
     ctx.brand.id,
     valid.map((d) => d.phone).filter((p): p is string => !!p),
     valid.map((d) => d.email).filter((e): e is string => !!e),
   );
-  const byPhone = new Map(known.filter((k) => k.phone).map((k) => [k.phone!, k]));
+  const byPhone = new Map(known.filter((k) => k.phone).map((k) => [tail(k.phone!), k]));
   const byEmail = new Map(known.filter((k) => k.email).map((k) => [k.email!.toLowerCase(), k]));
   const inFile = new Map<string, number>();
 
@@ -438,14 +587,14 @@ export async function importSheet(userId: string, input: z.infer<typeof crmSheet
       continue;
     }
     const d = b.lead.data;
-    const keys = [d.phone && `p:${d.phone}`, d.email && `e:${d.email.toLowerCase()}`].filter((k): k is string => !!k);
+    const keys = [d.phone && `p:${tail(d.phone)}`, d.email && `e:${d.email.toLowerCase()}`].filter((k): k is string => !!k);
     const earlier = keys.map((k) => inFile.get(k)).find((r) => r !== undefined);
     if (earlier !== undefined) {
       add({ row: b.row, status: "skipped", message: `Same person as row ${earlier} of the file` });
       continue;
     }
     for (const k of keys) inFile.set(k, b.row);
-    const existing = (d.phone && byPhone.get(d.phone)) || (d.email && byEmail.get(d.email.toLowerCase()));
+    const existing = (d.phone && byPhone.get(tail(d.phone))) || (d.email && byEmail.get(d.email.toLowerCase()));
     if (!existing) {
       fresh.push({ ...b.lead, row: b.row });
       continue;
@@ -458,13 +607,13 @@ export async function importSheet(userId: string, input: z.infer<typeof crmSheet
   }
 
   // Known leads: fill their empty cells, or take the file's values.
-  const current = new Map((await rowsByIds(ctx.brand.id, updates.map((u) => u.id), ctx.people)).map((r) => [r.id, r]));
+  const current = new Map((await rowsByIds(ctx.brand.id, updates.map((u) => u.id), ctx.people, ctx.brandCols)).map((r) => [r.id, r]));
   const leads = new Map((await prisma.crmLead.findMany({ where: { brandId: ctx.brand.id, id: { in: updates.map((u) => u.id) } } })).map((l) => [l.id, l]));
   for (const u of updates) {
     const row = current.get(u.id);
     const lead = leads.get(u.id);
     if (!row || !lead) continue;
-    const parsed = parseValues(u.values, ctx, input.today);
+    const parsed = parseValues(u.values, ctx, input.today, { via: "import" });
     const keep = Object.keys(parsed.values).filter((k) => {
       const now = sheetRawValue(row, k);
       if (k === "notes") return parsed.values[k] !== now;
@@ -475,10 +624,10 @@ export async function importSheet(userId: string, input: z.infer<typeof crmSheet
       add({ row: u.row, status: "unchanged", leadId: u.id, message: `L-${row.number} already has these details` });
       continue;
     }
-    const subset = parseValues(Object.fromEntries(keep.map((k) => [k, u.values[k]!])), ctx, input.today);
+    const subset = parseValues(Object.fromEntries(keep.map((k) => [k, u.values[k]!])), ctx, input.today, { via: "import" });
     if (!input.dryRun) {
       try {
-        await applyLeadUpdate(userId, lead, ctx.brand, subset.input, { note: subset.note, columns: ctx.brandCols, silent: true });
+        await applyLeadUpdate(userId, lead, ctx.brand, subset.input, { note: subset.note, columns: ctx.brandCols, silent: true, via: "import", refresh: false });
       } catch (err) {
         if (!(err instanceof HttpError)) throw err;
         add({ row: u.row, status: "failed", message: err.message, leadId: u.id });
@@ -503,9 +652,12 @@ export async function importSheet(userId: string, input: z.infer<typeof crmSheet
       if (made.has(f.data.id!)) add({ row: f.row, status: "created", leadId: f.data.id! });
       else add({ row: f.row, status: "failed", message: "Added by someone else at the same moment" });
     }
+    await leadsCreated(ctx.brand.id, [...made], userId);
   } else for (const f of fresh) add({ row: f.row, status: "created" });
 
   report.rows.sort((a, b) => a.row - b.row);
+  const updatedIds = report.rows.filter((r) => r.status === "updated" && r.leadId).map((r) => r.leadId!);
+  if (!input.dryRun && updatedIds.length) await refreshQuietly(ctx.brand.id, updatedIds, { by: userId, silent: true });
   if (!input.dryRun && (report.created || report.updated)) {
     await crmAudit(ctx.brand.id, userId, "import", report.created + report.updated, {
       created: report.created, updated: report.updated, skipped: report.skipped, failed: report.failed, duplicates: input.duplicates,
@@ -526,23 +678,26 @@ export async function exportSheet(userId: string, input: z.infer<typeof crmSheet
   if (!cols.length) throw badRequest("Pick at least one column to export");
   const query = input.query ?? { filters: [], sort: [], q: "", archived: "all" as const, today: new Date().toISOString().slice(0, 10) };
   const scope = input.scope === "all" ? { filters: [], q: "", archived: "all" as const } : { filters: query.filters, q: query.q, archived: query.archived };
-  let where = whereSql({ brandId: ctx.brand.id, ...scope, today: query.today, me: userId }, ctx.defs);
+  const fc = filterCtx(ctx, query.today, userId);
+  let where = whereSql({ brandId: ctx.brand.id, ...scope, ...fc }, ctx.defs);
   if (input.scope === "selected") {
     if (!input.ids?.length) throw badRequest("Select the rows to export");
-    where = Prisma.sql`${whereSql({ brandId: ctx.brand.id, filters: [], q: "", archived: "all", today: query.today, me: userId }, ctx.defs)} AND l."id" IN (${Prisma.join(input.ids)})`;
+    where = Prisma.sql`${whereSql({ brandId: ctx.brand.id, filters: [], q: "", archived: "all", ...fc }, ctx.defs)} AND l."id" IN (${Prisma.join(input.ids)})`;
   }
   const join = sortsByOwner(query.sort) ? Prisma.sql`LEFT JOIN "User" u ON u."id" = l."ownerId"` : Prisma.empty;
   const rows: CrmSheetRowDto[] = [];
   for (let offset = 0; ; offset += EXPORT_PAGE) {
     const ids = await prisma.$queryRaw<{ id: string }[]>`SELECT l."id" FROM "CrmLead" l ${join} WHERE ${where} ORDER BY ${orderSql(query.sort, ctx.defs)} LIMIT ${EXPORT_PAGE} OFFSET ${offset}`;
-    rows.push(...(await rowsByIds(ctx.brand.id, ids.map((r) => r.id), ctx.people)));
+    rows.push(...(await rowsByIds(ctx.brand.id, ids.map((r) => r.id), ctx.people, ctx.brandCols)));
     if (ids.length < EXPORT_PAGE || rows.length >= 50_000) break;
   }
   const withArchive = rows.some((r) => r.archivedAt);
   const cell = (r: CrmSheetRowDto, c: CrmSheetColumnDef): XlsxCell => {
-    const text = sheetTextValue(r, c, ctx.people, input.timeZone);
-    if (c.kind === "number" && text && /^-?\d+(\.\d+)?$/.test(text)) return Number(text);
-    return text;
+    if (NUMERIC_KINDS.includes(c.kind)) {
+      const raw = sheetRawValue(r, c.key);
+      if (raw && /^-?\d+(\.\d+)?$/.test(raw)) return Number(raw);
+    }
+    return sheetTextValue(r, c, ctx.people, input.timeZone, { defs: ctx.defs, today: query.today });
   };
   await crmAudit(ctx.brand.id, userId, "export", rows.length, { format: input.format, scope: input.scope, columns: cols.map((c) => c.key) });
   const stamp = new Date().toISOString().slice(0, 10);
@@ -574,8 +729,20 @@ export async function sheetTemplate(userId: string, brandId: string, format: "xl
   if (format === "csv") return { file: Buffer.from(`\uFEFF${toCsv([cols.map((c) => c.label)])}`, "utf8"), fileName: "lead-import-template.csv", mime: "text/csv; charset=utf-8" };
   const how = (c: CrmSheetColumnDef): string => {
     if (c.key === "owner") return `A team member: ${ctx.people.map((p) => p.name).join(", ") || "-"}`;
-    if (c.kind === "select") return `One of: ${c.options.map((o) => o.label).join(", ")}`;
+    if (c.key === "temperature") return `One of: ${c.options.map((o) => o.label).join(", ")}, or empty for automatic`;
+    if (c.key === "score") return "0 to 100 to set it by hand, or empty for automatic";
+    if (c.kind === "select" || c.kind === "status") return `One of: ${c.options.map((o) => o.label).join(", ")}`;
+    if (c.kind === "multiselect") return `Any of: ${c.options.map((o) => o.label).join(", ")} (separated by commas)`;
+    if (c.kind === "user") return `A team member: ${ctx.people.map((p) => p.name).join(", ") || "-"}`;
     if (c.kind === "date") return "A date, like 2026-12-31 or 31/12/2026";
+    if (c.kind === "datetime") return "A date and time, like 2026-12-31 14:30";
+    if (c.kind === "currency") return `An amount (${c.currency ?? "INR"})`;
+    if (c.kind === "percent") return "A percentage, like 25 or 25%";
+    if (c.kind === "rating") return `A rating from 1 to ${c.maxRating ?? 5}`;
+    if (c.kind === "checkbox") return "yes or no";
+    if (c.kind === "url") return "A web link starting with http:// or https://";
+    if (c.kind === "file") return "One link per line, optionally “name | link”";
+    if (c.kind === "link") return "Another lead's id, like L-123";
     if (c.kind === "phone") return "With country code (+91…); 10 digits get +91. Format the column as Text to keep leading zeros.";
     if (c.kind === "tags") return "Words separated by commas";
     if (c.kind === "notes") return "Added as the lead's first note";
@@ -590,7 +757,7 @@ export async function sheetTemplate(userId: string, brandId: string, format: "xl
       rows: [
         ...cols.map((c) => [c.label, how(c)]),
         ["", ""],
-        ["Required", "Each row needs a Name or a Phone. Rows whose phone or email is already in the CRM are matched to that lead."],
+        ["Required", `Each row needs a Name or a Phone${cols.some((c) => c.required) ? `, and ${cols.filter((c) => c.required).map((c) => c.label).join(", ")}` : ""}. Rows whose phone or email is already in the CRM are matched to that lead.`],
       ],
     },
   ]);

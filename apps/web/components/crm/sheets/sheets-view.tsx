@@ -10,7 +10,9 @@ import {
   Columns3,
   Download,
   Filter,
+  Copy,
   History,
+  Layers,
   Loader2,
   MoreHorizontal,
   Paintbrush,
@@ -18,6 +20,7 @@ import {
   Redo2,
   Save,
   Search,
+  Settings2,
   Trash2,
   Undo2,
   Upload,
@@ -32,6 +35,10 @@ import {
   CRM_STAGES,
   CRM_STAGE_LABEL,
   applySheetValues,
+  categoryOf,
+  groupable,
+  isPseudoFilter,
+  ruleApplies,
   defaultValuesFor,
   matchesSheetFilter,
   parseCustomInput,
@@ -41,8 +48,8 @@ import {
   sheetTextValue,
   viewConfig,
   type CrmArchiveScope,
+  type CrmColor,
   type CrmColumn,
-  type CrmFormatColor,
   type CrmSheetColumnDef,
   type CrmSheetMetaDto,
   type CrmSheetRowDto,
@@ -65,6 +72,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toaster";
 import { localDay, useSaveSheet } from "@/lib/crm-hooks";
+import { useSaveCrmSettings } from "@/lib/crm-intel-hooks";
 import {
   fetchAllIds,
   isDraftId,
@@ -76,17 +84,21 @@ import {
   useSheetExport,
   useSheetLiveSync,
   useSheetMeta,
+  useSheetGroups,
   useSheetRows,
   useSheetSession,
   type CellChange,
   type SheetQueryState,
 } from "@/lib/crm-sheet-hooks";
 import { cn } from "@/lib/utils";
-import { ColumnDialog } from "../column-dialog";
+import { ColumnDialog, type BuiltInRule } from "../column-dialog";
+import { ColorPicker, asColor } from "../colors";
+import { DuplicatesDialog } from "../duplicates-dialog";
+import { CrmSettingsDialog } from "../settings/crm-settings-dialog";
 import { errText, when } from "../labels";
 import { AddLeadCard } from "../lead-forms";
 import { LeadDetail } from "../lead-detail";
-import { SheetGrid, type CommitCell, type GridColumn, type GridItem, type Range } from "./sheet-grid";
+import { SheetGrid, type CellStyle, type CommitCell, type GridColumn, type GridItem, type Range } from "./sheet-grid";
 import { ImportDialog } from "./sheet-import";
 import { ColumnsPanel, FilterPanel, FormatPanel, SortPanel, blankFilter } from "./sheet-panels";
 
@@ -116,6 +128,7 @@ function loadStored(brandId: string): Stored | null {
 }
 
 const same = (a: CrmSheetViewConfig, b: CrmSheetViewConfig) => JSON.stringify(a) === JSON.stringify(b);
+const STAGE_COLOR: Record<string, CrmColor> = { new: "blue", engaged: "purple", qualified: "amber", site_visit: "orange", won: "green", lost: "gray" };
 
 export function SheetsView(props: { brandId: string; brandName: string; brandPicker: React.ReactNode; selected: string | null; onSelect: (id: string | null) => void }) {
   const meta = useSheetMeta(props.brandId);
@@ -153,7 +166,11 @@ function Sheet({
 }) {
   const qc = useQueryClient();
   const today = localDay();
-  const ctx = useMemo(() => ({ today, me: meta.me }), [today, meta.me]);
+  const ctx = useMemo(
+    () => ({ today, me: meta.me, inactiveDays: meta.settings.inactiveDays, highValue: meta.settings.highValue, defs: meta.columns, now: new Date() }),
+    [today, meta.me, meta.settings.inactiveDays, meta.settings.highValue, meta.columns],
+  );
+  const formulaCtx = useMemo(() => ({ defs: meta.columns, today }), [meta.columns, today]);
   const notify = useCallback((kind: "error" | "success" | "info", message: string) => toast[kind](message), []);
   const session = useSheetSession(brandId, notify);
   useSheetLiveSync(brandId, session);
@@ -206,7 +223,12 @@ function Sheet({
     return () => clearTimeout(t);
   }, [search, config.q, setConfig]);
 
-  const query: SheetQueryState = useMemo(() => ({ filters: config.filters, sort: config.sort, q: config.q, archived: config.archived }), [config.filters, config.sort, config.q, config.archived]);
+  const groupBy = config.groupBy && meta.columns.some((c) => c.key === config.groupBy) ? config.groupBy : null;
+  const query: SheetQueryState = useMemo(
+    () => ({ filters: config.filters, sort: config.sort, q: config.q, archived: config.archived, groupBy }),
+    [config.filters, config.sort, config.q, config.archived, groupBy],
+  );
+  const groups = useSheetGroups(brandId, query);
 
   /* -------------------------------- columns -------------------------------- */
 
@@ -224,8 +246,8 @@ function Sheet({
   }, [meta.columns, config.columns]);
   const entryOf = useCallback((key: string) => config.columns.find((c) => c.key === key), [config.columns]);
   const gridColumns: GridColumn[] = useMemo(
-    () => ordered.filter((c) => !entryOf(c.key)?.hidden).map((def) => ({ def, width: entryOf(def.key)?.width ?? def.width })),
-    [ordered, entryOf],
+    () => ordered.filter((c) => !entryOf(c.key)?.hidden).map((def) => ({ def, width: entryOf(def.key)?.width ?? def.width, color: config.columnColors[def.key] })),
+    [ordered, entryOf, config.columnColors],
   );
   const writeColumns = (fn: (cols: { key: string; width?: number; hidden?: boolean }[]) => { key: string; width?: number; hidden?: boolean }[]) =>
     setConfig({ columns: fn(ordered.map((c) => entryOf(c.key) ?? { key: c.key })) });
@@ -258,31 +280,76 @@ function Sheet({
   }, []);
   const textAt = useCallback(
     (item: GridItem, def: CrmSheetColumnDef) => {
-      if (item.kind === "lead") return sheetTextValue(item.row, def, meta.members);
+      if (item.kind === "lead") return sheetTextValue(item.row, def, meta.members, undefined, formulaCtx);
       if (item.kind !== "draft") return "";
       const v = item.draft.values[def.key] ?? "";
       if (!v) return "";
-      if (def.key === "owner") return meta.members.find((m) => m.id === v)?.name ?? "";
-      if (def.kind === "select") return def.options.find((o) => o.value === v)?.label ?? v;
+      if (def.key === "owner" || def.kind === "user") return meta.members.find((m) => m.id === v)?.name ?? "";
+      if (def.kind === "select" || def.kind === "status") return def.options.find((o) => o.value === v)?.label ?? v;
+      if (def.kind === "checkbox") return v === "true" ? "Yes" : "";
       return v;
     },
-    [meta.members],
+    [meta.members, formulaCtx],
   );
 
+  /** Conditional formatting: rules in order, the first that matches a cell styles it. */
   const formatOf = useCallback(
-    (item: GridItem): Map<string, CrmFormatColor> | null => {
+    (item: GridItem): Map<string, CellStyle> | null => {
       if (item.kind !== "lead" || !config.formats.length) return null;
-      let out: Map<string, CrmFormatColor> | null = null;
+      let out: Map<string, CellStyle> | null = null;
       for (const f of config.formats) {
-        if (!matchesSheetFilter(item.row, f, meta.columns, ctx)) continue;
+        if (!f.enabled || !ruleApplies({ match: f.match, filters: f.conditions }, (c) => matchesSheetFilter(item.row, c, meta.columns, ctx))) continue;
         out ??= new Map();
-        const key = f.wholeRow || f.key === "hot" ? "*" : f.key;
-        if (!out.has(key)) out.set(key, f.color);
+        const style: CellStyle = { fill: f.fill, text: f.text, bold: f.bold, icon: f.icon };
+        const targets =
+          f.scope === "row" ? ["*"] : f.scope === "columns" ? f.columns : f.conditions.map((c) => c.key).filter((k) => !isPseudoFilter(k));
+        // A ready-made condition (overdue, duplicate…) on "the cells" colours the row.
+        for (const key of targets.length ? targets : ["*"]) if (!out.has(key)) out.set(key, style);
       }
       return out;
     },
     [config.formats, meta.columns, ctx],
   );
+
+  /** Colour of a value shown as a chip: temperatures, stages, priorities, choices and tags. */
+  const toneOf = useCallback(
+    (def: CrmSheetColumnDef, raw: string, item: GridItem): CrmColor | null => {
+      if (!raw) return null;
+      const s = meta.settings;
+      if (def.key === "temperature") return categoryOf(s.categories, raw)?.color ?? null;
+      if (def.key === "priority") return s.priorityColors[raw as keyof typeof s.priorityColors] ?? null;
+      if (def.key === "stage") return STAGE_COLOR[raw] ?? null;
+      if (def.key === "pipelineStage" && item.kind === "lead") {
+        const p = meta.pipelines.find((x) => x.id === item.row.pipelineId);
+        return asColor(p?.stages.find((x) => x.id === raw)?.color);
+      }
+      if (def.kind === "tags") return s.tagColors[raw.toLowerCase()] ?? s.tagColors[raw] ?? null;
+      if (def.optionColors) return def.optionColors[raw] ?? null;
+      return null;
+    },
+    [meta.settings, meta.pipelines],
+  );
+
+  /** Row index → group label, for the rows that start a group. */
+  const groupStarts = useMemo(() => {
+    const out = new Map<number, string>();
+    if (!groupBy || !groups.data) return out;
+    const def = meta.columns.find((c) => c.key === groupBy);
+    let r = drafts.length;
+    for (const g of groups.data.groups) {
+      out.set(r, groupLabel(def, g.value));
+      r += g.count;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupBy, groups.data, meta.columns, session.drafts.length]);
+  const groupLabel = (def: CrmSheetColumnDef | undefined, value: string) => {
+    if (!value) return "(empty)";
+    if (!def) return value;
+    if (def.key === "owner" || def.kind === "user") return meta.members.find((m) => m.id === value)?.name ?? "Former member";
+    if (def.kind === "checkbox") return value === "true" ? "Ticked" : "Not ticked";
+    return def.options.find((o) => o.value === value)?.label ?? value;
+  };
 
   /** The newest copy of a lead the page holds (with unsaved edits). */
   const leadById = (id: string, fallback?: CrmSheetRowDto | null): CrmSheetRowDto | null => {
@@ -329,7 +396,7 @@ function Sheet({
   const brandColumn = (key: string): CrmColumn | undefined => meta.brandColumns.find((c) => c.key === key);
   const parseCell = (def: CrmSheetColumnDef, text: string): ParsedCell => {
     const own = def.custom ? brandColumn(def.key) : undefined;
-    if (own && text.trim()) return parseCustomInput(own, text, today);
+    if (own && text.trim()) return parseCustomInput(own, text, today, meta.members);
     return parseSheetInput(def, text, { members: meta.members, today });
   };
 
@@ -462,10 +529,22 @@ function Sheet({
 
   /* ------------------------------- dialogs etc ----------------------------- */
 
-  const [panel, setPanel] = useState<"filter" | "sort" | "columns" | "format" | null>(null);
+  const [panel, setPanel] = useState<"filter" | "sort" | "columns" | "format" | "group" | null>(null);
   const [filterSeed, setFilterSeed] = useState<{ key: string; n: number } | null>(null);
-  const [dialog, setDialog] = useState<"import" | "add" | "audit" | "saveAs" | "rename" | null>(null);
-  const [columnEdit, setColumnEdit] = useState<CrmColumn | "new" | null>(null);
+  const [dialog, setDialog] = useState<"import" | "add" | "audit" | "saveAs" | "rename" | "settings" | "duplicates" | null>(null);
+  const [columnEdit, setColumnEdit] = useState<CrmColumn | "new" | { builtIn: CrmSheetColumnDef } | null>(null);
+  const saveSettings = useSaveCrmSettings(brandId);
+  const saveRule = (key: string, rule: BuiltInRule) =>
+    saveSettings.mutate(
+      { ...meta.settings, columnRules: { ...meta.settings.columnRules, [key]: rule } },
+      {
+        onSuccess: () => {
+          void qc.invalidateQueries({ queryKey: sheetKeys.meta(brandId) });
+          toast.success("Column saved");
+        },
+        onError: (e) => toast.error(errText(e, "Could not save the column")),
+      },
+    );
   const saveSheet = useSaveSheet(brandId);
   const saveColumns = (columns: CrmColumn[]) =>
     saveSheet.mutate(columns, {
@@ -523,14 +602,45 @@ function Sheet({
         >
           Hide column
         </DropdownMenuItem>
-        {own && meta.canManage && (
-          <DropdownMenuItem onSelect={() => setColumnEdit(own)}>Edit column (for everyone)…</DropdownMenuItem>
+        {meta.canManage && (
+          <>
+            <DropdownMenuSeparator />
+            {own ? (
+              <>
+                <DropdownMenuItem onSelect={() => setColumnEdit(own)}>Edit column (for everyone)…</DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    setColumnEdit({ ...own, key: `c_${Date.now().toString(36)}`, label: `${own.label} (copy)`.slice(0, 40), hidden: false, __copy: true } as CrmColumn)
+                  }
+                >
+                  <Copy className="size-4" /> Duplicate column…
+                </DropdownMenuItem>
+              </>
+            ) : col.def.key !== "id" ? (
+              <DropdownMenuItem onSelect={() => setColumnEdit({ builtIn: col.def })}>Name, description and rules…</DropdownMenuItem>
+            ) : null}
+          </>
         )}
+        <DropdownMenuSeparator />
+        <div className="px-2 py-1.5">
+          <p className="mb-1 text-xs text-muted-foreground">Column colour (this view)</p>
+          <ColorPicker
+            label="Column colour"
+            allowNone
+            value={config.columnColors[col.def.key] ?? null}
+            onChange={(c) => {
+              const next = { ...config.columnColors };
+              if (c) next[col.def.key] = c;
+              else delete next[col.def.key];
+              setConfig({ columnColors: next });
+            }}
+          />
+        </div>
       </>
     );
   };
 
-  const dataVersion = `${session.snapshot()}|${config.formats.length ? JSON.stringify(config.formats) : ""}|${today}|${meta.members.length}`;
+  const dataVersion = `${session.snapshot()}|${config.formats.length ? JSON.stringify(config.formats) : ""}|${today}|${meta.members.length}|${JSON.stringify(config.columnColors)}|${groupStarts.size}|${JSON.stringify(meta.settings.categories)}`;
   const state_ = session.state;
   const savedText =
     state_ === "saving" ? "Saving…" : state_ === "pending" ? "Unsaved changes" : state_ === "error" ? "Some changes weren't saved" : "All changes saved";
@@ -691,6 +801,30 @@ function Sheet({
           </PopoverContent>
         </Popover>
 
+        <Popover open={panel === "group"} onOpenChange={(o) => setPanel(o ? "group" : null)}>
+          <PopoverTrigger asChild>{tool(groupBy ? `Group: ${meta.columns.find((c) => c.key === groupBy)?.label ?? ""}` : "Group", <Layers className="size-4" />, !!groupBy)}</PopoverTrigger>
+          <PopoverContent align="start" className="w-64 space-y-1 p-2">
+            <p className="px-1 text-sm font-semibold">Group rows by</p>
+            <button className={cn("w-full rounded px-2 py-1 text-left text-sm hover:bg-muted", !groupBy && "bg-muted font-medium")} onClick={() => { setConfig({ groupBy: null }); setPanel(null); }}>
+              No grouping
+            </button>
+            <div className="max-h-72 overflow-y-auto">
+              {meta.columns.filter(groupable).map((c) => (
+                <button
+                  key={c.key}
+                  className={cn("w-full rounded px-2 py-1 text-left text-sm hover:bg-muted", groupBy === c.key && "bg-muted font-medium")}
+                  onClick={() => {
+                    setConfig({ groupBy: c.key });
+                    setPanel(null);
+                  }}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+
         {meta.canManage && (
           <>
             <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1 px-2" aria-label="Import" onClick={() => setDialog("import")}>
@@ -720,6 +854,11 @@ function Sheet({
           </>
         )}
 
+        <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1 px-2" aria-label="Settings" onClick={() => setDialog("settings")}>
+          <Settings2 className="size-4" />
+          <span className="hidden md:inline">Settings</span>
+        </Button>
+
         <div className="mx-1 h-5 w-px shrink-0 bg-border" />
         <Button size="icon" variant="ghost" className="size-8 shrink-0" aria-label={session.undoLabel ? `Undo ${session.undoLabel}` : "Undo"} title={session.undoLabel ? `Undo ${session.undoLabel} (Ctrl+Z)` : "Undo (Ctrl+Z)"} disabled={!session.canUndo} onClick={session.undo}>
           <Undo2 className="size-4" />
@@ -747,9 +886,12 @@ function Sheet({
                 <Check className={cn("size-4", archivedScope !== v && "invisible")} /> {label}
               </DropdownMenuItem>
             ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setDialog("duplicates")}>
+              <Copy className="size-4" /> Find duplicates…
+            </DropdownMenuItem>
             {meta.canManage && (
               <>
-                <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setDialog("audit")}>
                   <History className="size-4" /> Change log
                 </DropdownMenuItem>
@@ -775,6 +917,11 @@ function Sheet({
           <BulkMenu label="Stage" items={CRM_STAGES.map((s) => [s, CRM_STAGE_LABEL[s]])} onPick={(v, l) => bulkSet("stage", v, `set stage to ${l}`)} />
           <BulkMenu label="Owner" items={[["", "Unassigned"], ...meta.members.map((m): [string, string] => [m.id, m.name])]} onPick={(v, l) => bulkSet("owner", v, `assign to ${l}`)} />
           <BulkMenu label="Priority" items={[["", "None"], ...CRM_PRIORITIES.map((p): [string, string] => [p, CRM_PRIORITY_LABEL[p]])]} onPick={(v, l) => bulkSet("priority", v, `set priority to ${l}`)} />
+          <BulkMenu
+            label="Temperature"
+            items={[["", "Automatic (scoring rules)"], ...meta.settings.categories.map((c): [string, string] => [c.key, c.label])]}
+            onPick={(v, l) => bulkSet("temperature", v, v ? `set temperature to ${l}` : "hand temperature back to the rules")}
+          />
           <BulkInput label="Follow-up" type="date" onApply={(v) => bulkSet("followUp", v, "set follow-up")} />
           <BulkInput label="Add tag" type="text" onApply={(v) => bulkSet("tags", (before) => parseTags(`${before}, ${v}`).join(", "), `tag “${v}”`)} />
           <div className="mx-1 h-5 w-px shrink-0 bg-border" />
@@ -815,6 +962,21 @@ function Sheet({
         </div>
       )}
 
+      {groupBy && groups.data && groups.data.groups.length > 0 && (
+        <div className="flex items-center gap-1 overflow-x-auto border-b px-2 py-1 text-xs [scrollbar-width:thin]" aria-label="Groups">
+          <span className="shrink-0 text-muted-foreground">Groups:</span>
+          {[...groupStarts.entries()].map(([r, label], i) => (
+            <button
+              key={r}
+              className="shrink-0 rounded-full border px-2 py-0.5 hover:bg-muted"
+              onClick={() => setJump((j) => ({ r, c: 0, seq: (j?.seq ?? 0) + 1 }))}
+            >
+              {label} <span className="text-muted-foreground">{groups.data!.groups[i]?.count.toLocaleString()}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Grid + side panel */}
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
@@ -830,6 +992,10 @@ function Sheet({
               rawAt={rawAt}
               textAt={textAt}
               formatOf={formatOf}
+              toneOf={toneOf}
+              overdueColor={meta.settings.overdueColor}
+              groupStart={groupBy ? (r) => groupStarts.get(r) ?? null : undefined}
+              onAddColumn={meta.canManage ? () => setColumnEdit("new") : undefined}
               checked={checkedIds}
               onCheck={onCheck}
               onCommit={commit}
@@ -968,12 +1134,49 @@ function Sheet({
       )}
       {columnEdit && (
         <ColumnDialog
-          column={columnEdit === "new" ? null : columnEdit}
+          key={columnEdit === "new" ? "new" : "builtIn" in columnEdit ? columnEdit.builtIn.key : columnEdit.key}
+          column={columnEdit === "new" ? null : "builtIn" in columnEdit ? null : "__copy" in columnEdit ? (({ __copy: _, ...c }) => c)(columnEdit as CrmColumn & { __copy: boolean }) : columnEdit}
+          builtIn={columnEdit !== "new" && "builtIn" in columnEdit ? { def: columnEdit.builtIn, rule: meta.settings.columnRules[columnEdit.builtIn.key] ?? {} } : null}
+          defs={meta.columns}
           onClose={() => setColumnEdit(null)}
-          onSave={(col) => {
+          onSave={(col, rule) => {
+            const target = columnEdit;
             setColumnEdit(null);
+            if (target !== "new" && "builtIn" in target) {
+              if (rule) saveRule(target.builtIn.key, rule);
+              return;
+            }
+            if (!col) return;
             const exists = meta.brandColumns.some((c) => c.key === col.key);
             saveColumns(exists ? meta.brandColumns.map((c) => (c.key === col.key ? col : c)) : [...meta.brandColumns, col]);
+          }}
+          onDelete={
+            columnEdit !== "new" && !("builtIn" in columnEdit) && meta.brandColumns.some((c) => c.key === columnEdit.key)
+              ? () => {
+                  const key = (columnEdit as CrmColumn).key;
+                  setColumnEdit(null);
+                  setConfirm({
+                    title: "Delete this column for everyone?",
+                    body: "The column leaves the sheet, forms, filters and exports. Leads are not deleted.",
+                    label: "Delete column",
+                    danger: true,
+                    run: () => saveColumns(meta.brandColumns.filter((c) => c.key !== key)),
+                  });
+                }
+              : undefined
+          }
+        />
+      )}
+      {dialog === "settings" && (
+        <CrmSettingsDialog brandId={brandId} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "duplicates" && (
+        <DuplicatesDialog
+          brandId={brandId}
+          onClose={() => setDialog(null)}
+          onOpen={(id) => {
+            setDialog(null);
+            onSelect(id);
           }}
         />
       )}

@@ -1157,3 +1157,8 @@ export * from "./review-qr";
 export * from "./integrations";
 
 export * from "./crm-sheet";
+export * from "./crm-formula";
+export * from "./crm-pipeline";
+export * from "./crm-intel";
+export * from "./crm-automation";
+export * from "./crm-analytics";

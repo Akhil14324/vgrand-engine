@@ -6,6 +6,7 @@ import {
   crmSheetChangesQuerySchema,
   crmSheetCreateSchema,
   crmSheetExportSchema,
+  crmSheetGroupsSchema,
   crmSheetIdsSchema,
   crmSheetImportSchema,
   crmSheetQuerySchema,
@@ -27,6 +28,7 @@ import {
   listAudit,
   querySheet,
   sheetChanges,
+  sheetGroups,
   sheetMeta,
   sheetTemplate,
   updateSheet,
@@ -59,6 +61,9 @@ export async function crmSheetRoutes(app: FastifyInstance) {
 
   /** A window of rows, filtered and sorted in the database. POST because filters are structured. */
   app.post("/crm/sheet/query", async (req) => querySheet(req.userId, parseBody(crmSheetQuerySchema, req.body)));
+
+  /** The groups of a grouped view, in row order, with their sizes. */
+  app.post("/crm/sheet/groups", async (req) => sheetGroups(req.userId, parseBody(crmSheetGroupsSchema, req.body)));
 
   app.get("/crm/sheet/changes", async (req) => {
     const q = parseBody(crmSheetChangesQuerySchema, req.query);

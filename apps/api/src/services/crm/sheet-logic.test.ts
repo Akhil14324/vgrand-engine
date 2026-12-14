@@ -1,6 +1,7 @@
 import { inflateRawSync } from "node:zlib";
 import {
   CRM_BASE_COLUMNS,
+  crmColumnSchema,
   applySheetValues,
   dateTimeText,
   defaultValuesFor,
@@ -24,8 +25,8 @@ import { filterSql, orderSql, searchSql, whereSql } from "./sheet-query.js";
 const TODAY = "2026-12-14";
 const custom = [
   ...CRM_BASE_COLUMNS,
-  { key: "c_facing", label: "Facing", width: 100, hidden: false, type: "select" as const, options: ["East", "West"] },
-  { key: "c_area", label: "Plot area", width: 100, hidden: false, type: "number" as const, options: [] },
+  crmColumnSchema.parse({ key: "c_facing", label: "Facing", width: 100, hidden: false, type: "select", options: ["East", "West"] }),
+  crmColumnSchema.parse({ key: "c_area", label: "Plot area", width: 100, hidden: false, type: "number", options: [] }),
 ];
 const defs = sheetColumnDefs(custom);
 const col = (key: string) => defs.find((d) => d.key === key)!;
@@ -37,6 +38,7 @@ const row = (over: Partial<CrmSheetRowDto> = {}): CrmSheetRowDto => ({
   ownerId: "u1", ownerName: "Ravi", followUpOn: "2026-12-10", fields: { budget: "80L" }, custom: { c_area: "1200" }, sourceCode: null, score: 75,
   number: 42, email: null, company: null, priority: null, tags: ["NRI"], lastContactedAt: null, archivedAt: null,
   createdAt: "2026-12-01T09:00:00.000Z", updatedAt: "2026-12-02T09:00:00.000Z", lastActivityAt: "2026-12-02T09:00:00.000Z", lastNote: null, lastNoteAt: null,
+  temperature: null, temperatureManual: false, scoreManual: false, autoScore: null, scoreReasons: [], pipelineId: null, pipelineStage: null, stageChangedAt: null, dealValue: null, dealProbability: null, expectedCloseOn: null, closedAt: null, nextAction: null, followUpEveryDays: null, lostReason: null, duplicates: 0, nextMeetingAt: null, linked: {},
   ...over,
 });
 
@@ -65,7 +67,10 @@ describe("parseSheetInput", () => {
     expect(parseSheetInput(col("email"), " A@B.co ", ctx)).toEqual({ ok: true, value: "a@b.co" });
     expect(parseSheetInput(col("email"), "not-an-email", ctx).ok).toBe(false);
     expect(parseSheetInput(col("followUp"), "31/12/2026", ctx)).toEqual({ ok: true, value: "2026-12-31" });
-    expect(parseSheetInput(col("score"), "5", ctx).ok).toBe(false);
+    // A score typed by hand is a manual override (0-100); the id stays read-only.
+    expect(parseSheetInput(col("score"), "5", ctx)).toEqual({ ok: true, value: "5" });
+    expect(parseSheetInput(col("score"), "150", ctx).ok).toBe(false);
+    expect(parseSheetInput(col("id"), "L-9", ctx).ok).toBe(false);
   });
 
   it("reads dates the way people type them, day first", () => {
@@ -99,8 +104,8 @@ describe("rows", () => {
   });
 
   it("matches filters in the browser like the server does", () => {
-    const at = { today: TODAY, me: "u1" };
-    const r = row();
+    const at = { today: TODAY, me: "u1", brandId: "B1" };
+    const r = row({ temperature: "hot" });
     expect(matchesSheetFilter(r, { key: "followUp", op: "lte", value: "@today" }, defs, at)).toBe(true);
     expect(matchesSheetFilter(r, { key: "owner", op: "in", values: ["@me"] }, defs, at)).toBe(true);
     expect(matchesSheetFilter(r, { key: "hot", op: "equals", value: "yes" }, defs, at)).toBe(true);
@@ -143,7 +148,7 @@ describe("import", () => {
 });
 
 describe("sheet SQL", () => {
-  const at = { today: TODAY, me: "u1" };
+  const at = { today: TODAY, me: "u1", brandId: "B1" };
   it("binds every value and whitelists columns", () => {
     const sql = filterSql({ key: "name", op: "contains", value: "50%_x'); DROP TABLE x;--" }, defs, at);
     expect(sql.text).toBe(`l."name" ILIKE $1`);

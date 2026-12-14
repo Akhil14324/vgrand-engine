@@ -13,6 +13,7 @@ import { registerWhatsappHandlers } from "../whatsapp/processor.js";
 import { registerPerformanceHandlers } from "../marketing-agents/performance.js";
 import { registerFollowUpDigest } from "../crm/followup-digest.js";
 import { registerFollowUpDue } from "../crm/followup-due.js";
+import { registerCrmIntelSweep } from "../crm/intel.js";
 import { registerReportHandlers } from "../marketing-agents/report.js";
 
 /** Job handlers are registered by any process that may run Shorts jobs (API, worker, CLI). */
@@ -44,6 +45,7 @@ export function startShortsFactory(): void {
     registerReportHandlers();
     registerFollowUpDigest();
     registerFollowUpDue();
+    registerCrmIntelSweep();
     if (process.env.SHORTS_DISABLED !== "1") {
       registerShortsHandlers();
       startShortsScheduler();

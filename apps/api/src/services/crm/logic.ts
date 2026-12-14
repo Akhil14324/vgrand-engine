@@ -1,4 +1,4 @@
-import { CRM_FIELDS } from "@catgpt/types";
+import { CRM_FIELDS, phoneKey } from "@catgpt/types";
 import { advanceStage } from "../whatsapp/logic.js";
 
 /** CRM pure rules used by the API. No I/O. */
@@ -52,13 +52,14 @@ export interface Mergeable {
  * accounts: merging would drop one, and the next message would recreate it.
  */
 export function mergeLeads(keep: Mergeable, other: Mergeable): { problem: string } | { data: Mergeable } {
-  if (keep.phone && other.phone && keep.phone !== other.phone) return { problem: "These leads have two different phone numbers" };
+  if (keep.phone && other.phone && (phoneKey(keep.phone) ?? keep.phone) !== (phoneKey(other.phone) ?? other.phone)) return { problem: "These leads have two different phone numbers" };
   if (keep.igUserId && other.igUserId && keep.igUserId !== other.igUserId) return { problem: "These leads are two different Instagram accounts" };
   const followUps = [keep.followUpOn, other.followUpOn].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime());
   return {
     data: {
       name: keep.name || other.name,
-      phone: keep.phone || other.phone,
+      // The same number written two ways: keep the one with the country code.
+      phone: keep.phone && other.phone ? (other.phone.length > keep.phone.length ? other.phone : keep.phone) : keep.phone || other.phone,
       igUserId: keep.igUserId || other.igUserId,
       igUsername: keep.igUsername || other.igUsername,
       stage: advanceStage(keep.stage, other.stage),

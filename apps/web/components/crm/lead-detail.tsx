@@ -15,6 +15,9 @@ import { toast } from "@/components/ui/toaster";
 import { useAddLeadNote, useCrmLead, useCrmLeads, useDeleteLead, useMergeLead, useUpdateLead } from "@/lib/crm-hooks";
 import { cn } from "@/lib/utils";
 import { FIELD_LABEL, SOURCE_LABEL, STAGE_LABEL, errText, leadName, when } from "./labels";
+import { useSheetMeta } from "@/lib/crm-sheet-hooks";
+import { useCrmPipelines, useCrmSettings } from "@/lib/crm-intel-hooks";
+import { LeadAiCard, LeadCustomFields, LeadDealCard, LeadNextStepCard, LeadScoreCard } from "./lead-intel";
 
 export function LeadDetail({ id, members, canManage, onGone }: { id: string; members: CrmMemberDto[]; canManage: boolean; onGone: () => void }) {
   const detail = useCrmLead(id);
@@ -22,6 +25,10 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
   const remove = useDeleteLead();
   const qc = useQueryClient();
   const [archiving, setArchiving] = useState(false);
+  const brandId = detail.data?.lead.brandId ?? null;
+  const settings = useCrmSettings(brandId);
+  const pipelines = useCrmPipelines(brandId);
+  const meta = useSheetMeta(brandId ?? "");
   if (detail.isError) return <Card className="p-6 text-sm text-muted-foreground">{errText(detail.error, "Could not load this lead")}</Card>;
   if (!detail.data) return <Card className="grid min-h-60 place-items-center p-6 text-sm text-muted-foreground">Loading…</Card>;
   const { lead, activities, messages } = detail.data;
@@ -86,8 +93,13 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
         </div>
       </Card>
 
+      <LeadNextStepCard detail={detail.data} />
+      {settings.data && <LeadScoreCard detail={detail.data} settings={settings.data.settings} />}
+      {pipelines.data && pipelines.data.items.length > 0 && <LeadDealCard lead={lead} pipelines={pipelines.data.items} currency={settings.data?.settings.currency ?? "INR"} />}
       <DetailsForm lead={lead} />
+      {meta.data && <LeadCustomFields detail={detail.data} defs={meta.data.columns} members={members} />}
       <Notes id={id} />
+      <LeadAiCard lead={lead} />
 
       <Card className="space-y-2 p-4">
         <h3 className="text-sm font-semibold">History</h3>

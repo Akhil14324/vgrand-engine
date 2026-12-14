@@ -1,5 +1,19 @@
 import { Prisma } from "@catgpt/db";
-import { CRM_STAGES, CRM_PRIORITIES, isCustomColumn, isFieldKey, resolveToken, type CrmArchiveScope, type CrmSheetColumnDef, type CrmSheetFilter, type CrmSheetSort } from "@catgpt/types";
+import {
+  CRM_STAGES,
+  CRM_PRIORITIES,
+  addDays,
+  isCustomColumn,
+  isFieldKey,
+  isPseudoFilter,
+  resolveToken,
+  type CrmArchiveScope,
+  type CrmFilterContext,
+  type CrmPseudoFilter,
+  type CrmSheetColumnDef,
+  type CrmSheetFilter,
+  type CrmSheetSort,
+} from "@catgpt/types";
 
 /*
  * The Sheets View's filters, search and sorting as SQL over "CrmLead" l. Only columns the
@@ -8,7 +22,8 @@ import { CRM_STAGES, CRM_PRIORITIES, isCustomColumn, isFieldKey, resolveToken, t
  * match: the brand is always part of the WHERE.
  */
 
-type Type = "text" | "int" | "date" | "ts" | "tags" | "notes" | "num";
+/** num: numbers stored as JSON text · dec: a numeric column · list: comma-separated text (custom tags, multi-select) */
+type Type = "text" | "int" | "date" | "ts" | "tags" | "notes" | "num" | "dec" | "list";
 interface Expr {
   sql: Prisma.Sql;
   type: Type;
@@ -38,6 +53,14 @@ const BUILTIN: Record<string, Expr> = {
   notes: { sql: raw(`NULL`), type: "notes" },
   tags: { sql: raw(`l."tags"`), type: "tags" },
   score: { sql: raw(`l."score"`), type: "int" },
+  temperature: { sql: raw(`l."temperature"`), type: "text", sort: raw(`l."score"`) },
+  pipeline: { sql: raw(`l."pipelineId"`), type: "text" },
+  pipelineStage: { sql: raw(`l."pipelineStage"`), type: "text", sort: raw(`l."pipelineStage"`) },
+  dealValue: { sql: raw(`l."dealValue"`), type: "dec" },
+  expectedClose: { sql: raw(`l."expectedCloseOn"`), type: "date" },
+  nextAction: { sql: raw(`l."nextAction"`), type: "text" },
+  followUpEvery: { sql: raw(`l."followUpEveryDays"`), type: "int" },
+  closed: { sql: raw(`l."closedAt"`), type: "ts" },
   added: { sql: raw(`l."createdAt"`), type: "ts" },
   updated: { sql: raw(`l."updatedAt"`), type: "ts" },
   active: { sql: raw(`l."lastActivityAt"`), type: "ts" },
@@ -52,7 +75,13 @@ export function columnExpr(key: string, defs: CrmSheetColumnDef[]): Expr | null 
   if (isFieldKey(key)) return { sql: Prisma.sql`(l."fields"->>${key})`, type: "text" };
   if (isCustomColumn(key)) {
     const e = Prisma.sql`(l."custom"->>${key})`;
-    if (def.kind === "number") return { sql: e, type: "num", sort: NUMERIC(e) };
+    if (def.kind === "formula") return null; // worked out in the browser
+    if (def.kind === "number" || def.kind === "currency" || def.kind === "percent" || def.kind === "rating") return { sql: e, type: "num", sort: NUMERIC(e) };
+    if (def.kind === "date" || def.kind === "datetime") {
+      const d = Prisma.sql`(CASE WHEN ${e} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(${e}, 10)::date END)`;
+      return { sql: d, type: "date", sort: Prisma.sql`${e}` };
+    }
+    if (def.kind === "multiselect" || def.kind === "tags") return { sql: e, type: "list" };
     return { sql: e, type: "text" };
   }
   return null;
@@ -65,9 +94,78 @@ const TRUE = raw("TRUE");
 const notesWhere = (extra: Prisma.Sql) =>
   Prisma.sql`EXISTS (SELECT 1 FROM "CrmActivity" a WHERE a."leadId" = l."id" AND a."kind" IN ('note', 'call') AND ${extra})`;
 
+const OPEN = raw(`l."stage" NOT IN ('won', 'lost')`);
+
+/**
+ * Leads of the brand that look like another one: same phone (last 10 digits), same email,
+ * or same name where the records don't carry two different phones or emails. Grouped, so it
+ * stays fast on large brands. The duplicates review (duplicates.ts) uses the same idea.
+ */
+export const duplicateIdsSql = (brandId: string) => Prisma.sql`
+  SELECT x."id" FROM "CrmLead" x JOIN (
+    SELECT right("phone", 10) k FROM "CrmLead" WHERE "brandId" = ${brandId} AND "phone" IS NOT NULL AND "archivedAt" IS NULL GROUP BY 1 HAVING count(*) > 1
+  ) p ON right(x."phone", 10) = p.k WHERE x."brandId" = ${brandId}
+  UNION
+  SELECT x."id" FROM "CrmLead" x JOIN (
+    SELECT lower("email") k FROM "CrmLead" WHERE "brandId" = ${brandId} AND "email" IS NOT NULL AND "archivedAt" IS NULL GROUP BY 1 HAVING count(*) > 1
+  ) e ON lower(x."email") = e.k WHERE x."brandId" = ${brandId}
+  UNION
+  SELECT x."id" FROM "CrmLead" x JOIN (
+    SELECT lower(trim("name")) k FROM "CrmLead" WHERE "brandId" = ${brandId} AND length(trim("name")) >= 4 AND "archivedAt" IS NULL
+    GROUP BY 1 HAVING count(*) > 1 AND count(DISTINCT right("phone", 10)) <= 1 AND count(DISTINCT lower("email")) <= 1
+  ) n ON lower(trim(x."name")) = n.k WHERE x."brandId" = ${brandId}`;
+
+/** For each of these leads, how many others look like the same person (0 when none). */
+export const duplicateCountsSql = (brandId: string, ids: string[]) => Prisma.sql`
+  WITH p AS (SELECT right("phone", 10) k, count(*)::int c FROM "CrmLead" WHERE "brandId" = ${brandId} AND "phone" IS NOT NULL AND "archivedAt" IS NULL GROUP BY 1 HAVING count(*) > 1),
+       e AS (SELECT lower("email") k, count(*)::int c FROM "CrmLead" WHERE "brandId" = ${brandId} AND "email" IS NOT NULL AND "archivedAt" IS NULL GROUP BY 1 HAVING count(*) > 1),
+       n AS (SELECT lower(trim("name")) k, count(*)::int c FROM "CrmLead" WHERE "brandId" = ${brandId} AND length(trim("name")) >= 4 AND "archivedAt" IS NULL
+             GROUP BY 1 HAVING count(*) > 1 AND count(DISTINCT right("phone", 10)) <= 1 AND count(DISTINCT lower("email")) <= 1)
+  SELECT l."id", CASE WHEN l."archivedAt" IS NULL THEN GREATEST(COALESCE(p.c, 0), COALESCE(e.c, 0), COALESCE(n.c, 0), 1) - 1 ELSE 0 END::int AS d
+  FROM "CrmLead" l
+  LEFT JOIN p ON right(l."phone", 10) = p.k
+  LEFT JOIN e ON lower(l."email") = e.k
+  LEFT JOIN n ON lower(trim(l."name")) = n.k
+  WHERE l."id" IN (${Prisma.join(ids)})`;
+
+export interface SqlFilterContext extends CrmFilterContext {
+  brandId: string;
+}
+
+/** A condition that isn't one column (CRM_PSEUDO_FILTERS), the same rules as pseudoMatch in the browser. */
+function pseudoSql(key: CrmPseudoFilter, value: string | undefined, defs: CrmSheetColumnDef[], ctx: SqlFilterContext): Prisma.Sql {
+  switch (key) {
+    case "hot": return raw(`l."temperature" = 'hot'`);
+    case "duplicate": return Prisma.sql`l."id" IN (${duplicateIdsSql(ctx.brandId)})`;
+    case "missing_required": {
+      const parts = defs
+        .filter((d) => d.required && d.kind !== "formula" && d.key !== "notes")
+        .map((d) => {
+          const col = columnExpr(d.key, defs);
+          if (!col) return null;
+          if (col.type === "tags") return Prisma.sql`cardinality(COALESCE(${col.sql}, ARRAY[]::text[])) = 0`;
+          return col.type === "text" || col.type === "num" || col.type === "list" ? Prisma.sql`(${col.sql} IS NULL OR ${col.sql} = '')` : Prisma.sql`(${col.sql} IS NULL)`;
+        })
+        .filter((p): p is Prisma.Sql => !!p);
+      return parts.length ? Prisma.sql`(${Prisma.join(parts, " OR ")})` : FALSE;
+    }
+    case "overdue": return Prisma.sql`(${OPEN} AND l."followUpOn" < ${ctx.today}::date)`;
+    case "meeting_upcoming":
+      return Prisma.sql`EXISTS (SELECT 1 FROM "SiteVisit" v WHERE v."brandId" = l."brandId" AND v."phone" = l."phone" AND v."status" = 'booked' AND v."slotAt" >= now() - interval '1 hour')`;
+    case "not_contacted": {
+      const days = Number(value) > 0 ? Math.min(3650, Math.floor(Number(value))) : 7;
+      return Prisma.sql`(${OPEN} AND (l."lastContactedAt" IS NULL OR l."lastContactedAt"::date <= ${addDays(ctx.today, -days)}::date))`;
+    }
+    case "high_value": return Prisma.sql`(l."dealValue" >= ${ctx.highValue ?? 5_000_000})`;
+  }
+}
+
 /** One filter as a condition. A value that can't apply (a word in a date filter) matches nothing. */
-export function filterSql(f: CrmSheetFilter, defs: CrmSheetColumnDef[], ctx: { today: string; me: string }): Prisma.Sql {
-  if (f.key === "hot") return Prisma.sql`(COALESCE(l."score", 0) >= 70 OR l."priority" = 'high')`;
+export function filterSql(f: CrmSheetFilter, defs: CrmSheetColumnDef[], ctx: SqlFilterContext): Prisma.Sql {
+  if (isPseudoFilter(f.key)) {
+    const cond = pseudoSql(f.key, f.value, defs, ctx);
+    return f.op === "not_equals" ? Prisma.sql`NOT COALESCE(${cond}, FALSE)` : cond;
+  }
   const col = columnExpr(f.key, defs);
   if (!col) return FALSE;
   const val = resolveToken(f.value ?? "", ctx);
@@ -97,6 +195,19 @@ export function filterSql(f: CrmSheetFilter, defs: CrmSheetColumnDef[], ctx: { t
     }
   }
 
+  if (col.type === "list") {
+    const items = Prisma.sql`string_to_array(COALESCE(${e}, ''), ',')`;
+    switch (f.op) {
+      case "empty": return Prisma.sql`(${e} IS NULL OR ${e} = '')`;
+      case "not_empty": return Prisma.sql`(${e} IS NOT NULL AND ${e} <> '')`;
+      case "contains": return Prisma.sql`${e} ILIKE ${like(val)}`;
+      case "in":
+        if (!values.length) return TRUE;
+        return Prisma.sql`EXISTS (SELECT 1 FROM unnest(${items}) t WHERE lower(trim(t)) IN (${Prisma.join(values.map((v) => v.toLowerCase()))}))`;
+      default: return FALSE;
+    }
+  }
+
   const isEmpty = col.type === "text" || col.type === "num" ? Prisma.sql`(${e} IS NULL OR ${e} = '')` : Prisma.sql`(${e} IS NULL)`;
   if (f.op === "empty") return isEmpty;
   if (f.op === "not_empty") return Prisma.sql`NOT ${isEmpty}`;
@@ -116,7 +227,7 @@ export function filterSql(f: CrmSheetFilter, defs: CrmSheetColumnDef[], ctx: { t
     }
   }
 
-  if (col.type === "int" || col.type === "num") {
+  if (col.type === "int" || col.type === "num" || col.type === "dec") {
     const n = (s: string) => {
       const x = Number(s.replace(/^l-/i, "").replace(/,/g, ""));
       return s.trim() && Number.isFinite(x) ? x : null;
@@ -184,13 +295,16 @@ export interface SheetWhereInput {
   archived: CrmArchiveScope;
   today: string;
   me: string;
+  /** brand settings for "@inactive" and "high value" */
+  inactiveDays?: number;
+  highValue?: number;
 }
 
 export function whereSql(input: SheetWhereInput, defs: CrmSheetColumnDef[]): Prisma.Sql {
   const parts: Prisma.Sql[] = [Prisma.sql`l."brandId" = ${input.brandId}`];
   if (input.archived === "active") parts.push(raw(`l."archivedAt" IS NULL`));
   else if (input.archived === "archived") parts.push(raw(`l."archivedAt" IS NOT NULL`));
-  for (const f of input.filters) parts.push(Prisma.sql`(${filterSql(f, defs, input)})`);
+  for (const f of input.filters) parts.push(Prisma.sql`(${filterSql(f, defs, { ...input, defs })})`);
   const search = searchSql(input.q);
   if (search) parts.push(search);
   return Prisma.join(parts, " AND ");
@@ -209,6 +323,20 @@ export function orderSql(sort: CrmSheetSort[], defs: CrmSheetColumnDef[]): Prism
   // Leads added together (an import) share a time: the newer lead number comes first.
   parts.push(raw(`l."createdAt" DESC`), raw(`l."number" DESC`));
   return Prisma.join(parts, ", ");
+}
+
+/**
+ * A grouped view's groups, in the order its rows come (the group column sorts first), with
+ * how many leads each holds. "" is the group of leads with no value.
+ */
+export function groupSql(groupBy: string, defs: CrmSheetColumnDef[]): { value: Prisma.Sql; sort: CrmSheetSort } | null {
+  const col = columnExpr(groupBy, defs);
+  if (!col || col.type === "notes" || col.type === "tags" || col.type === "list") return null;
+  const value =
+    col.type === "ts" ? Prisma.sql`COALESCE(to_char((${col.sql})::date, 'YYYY-MM-DD'), '')`
+    : col.type === "date" ? Prisma.sql`COALESCE(to_char(${col.sql}, 'YYYY-MM-DD'), '')`
+    : Prisma.sql`COALESCE((${col.sql})::text, '')`;
+  return { value, sort: { key: groupBy, dir: "asc" } };
 }
 
 /** True when sorting needs the owner's name (a join on "User"). */

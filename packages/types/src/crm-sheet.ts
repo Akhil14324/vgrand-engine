@@ -1,18 +1,26 @@
 import { z } from "zod";
 import {
+  CRM_COLORS,
   CRM_FIELDS,
   CRM_PRIORITIES,
   CRM_SOURCES,
   CRM_STAGES,
   customValue,
+  fileList,
   isCustomColumn,
+  splitList,
+  type CrmColor,
   type CrmColumn,
+  type CrmColumnType,
   type CrmLeadDto,
   type CrmMemberDto,
   type CrmPriority,
   type CrmSource,
   type CrmStage,
 } from "./crm";
+import { evalFormula, parseFormula, type FormulaNode } from "./crm-formula";
+import type { CrmCategory, CrmSettings } from "./crm-intel";
+import type { CrmPipelineDto } from "./crm-pipeline";
 
 /*
  * CRM Sheets View: the spreadsheet-style screen over the same CrmLead rows the CRM View
@@ -34,8 +42,15 @@ export const CLOSED_STAGE_LIST: CrmStage[] = ["won", "lost"];
 
 /* --------------------------------- columns --------------------------------- */
 
-export const CRM_SHEET_KINDS = ["text", "number", "date", "datetime", "select", "tags", "phone", "email", "notes"] as const;
+export const CRM_SHEET_KINDS = [
+  "text", "number", "date", "datetime", "select", "tags", "phone", "email", "notes",
+  "long_text", "currency", "percent", "url", "multiselect", "status", "checkbox", "rating", "user", "formula", "file", "link",
+] as const;
 export type CrmSheetKind = (typeof CRM_SHEET_KINDS)[number];
+/** Kinds stored as numbers (sorted and compared numerically). */
+export const NUMERIC_KINDS: readonly CrmSheetKind[] = ["number", "currency", "percent", "rating"];
+/** Kinds whose cells pick from a list. */
+export const CHOICE_KINDS: readonly CrmSheetKind[] = ["select", "status", "multiselect", "user"];
 
 export interface CrmSheetColumnDef {
   key: string;
@@ -51,6 +66,20 @@ export interface CrmSheetColumnDef {
   custom: boolean;
   /** shown to people only; never written by an import */
   hint?: string;
+  /** the team's description of the column */
+  description?: string;
+  /** a lead can't be saved without it */
+  required?: boolean;
+  /** only the brand owner may change it */
+  managersOnly?: boolean;
+  /** filled into new leads */
+  defaultValue?: string;
+  optionColors?: Partial<Record<string, CrmColor>>;
+  currency?: string;
+  formula?: string;
+  maxRating?: number;
+  /** false: can't be filtered on in the database (formulas) */
+  filterable?: boolean;
 }
 
 const opts = <T extends string>(values: readonly T[], labels: Record<T, string>) => values.map((v) => ({ value: v, label: labels[v] }));
@@ -67,11 +96,19 @@ export const CRM_SHEET_BUILTIN: CrmSheetColumnDef[] = [
   def("email", "Email", "email", 190),
   def("company", "Company", "text", 150),
   def("source", "Source", "select", 120, { options: opts(CRM_SOURCES, CRM_SOURCE_LABEL) }),
-  def("stage", "Stage", "select", 115, { options: opts(CRM_STAGES, CRM_STAGE_LABEL) }),
+  def("temperature", "Temperature", "select", 115, { hint: "Picking one sets it by hand; “Automatic” hands it back to the score" }),
+  def("score", "Score", "number", 75, { hint: "Worked out from the lead's activity. Typing a number sets it by hand; clearing it goes back to automatic" }),
+  def("stage", "Lifecycle stage", "select", 115, { options: opts(CRM_STAGES, CRM_STAGE_LABEL) }),
+  def("pipeline", "Pipeline", "select", 120),
+  def("pipelineStage", "Pipeline stage", "select", 140),
   def("priority", "Priority", "select", 95, { options: opts(CRM_PRIORITIES, CRM_PRIORITY_LABEL) }),
   def("owner", "Owner", "select", 130),
   def("campaign", "Campaign", "text", 110, { editable: false, hint: "The reel or ad link that brought the lead" }),
+  def("dealValue", "Deal value", "currency", 120),
+  def("expectedClose", "Expected close", "date", 120),
+  def("nextAction", "Next action", "text", 180),
   def("followUp", "Follow-up", "date", 115),
+  def("followUpEvery", "Repeat every (days)", "number", 120, { hint: "Once a follow-up is done, the next one is set this many days later" }),
   def("lastContacted", "Last contacted", "date", 120),
   def("notes", "Notes", "notes", 220, { sortable: false, hint: "Typing here adds a new note" }),
   def("tags", "Tags", "tags", 150),
@@ -80,35 +117,88 @@ export const CRM_SHEET_BUILTIN: CrmSheetColumnDef[] = [
   def("location", "Preferred location", "text", 150),
   def("timeline", "Timeline", "text", 110),
   def("purpose", "Purpose", "text", 110),
-  def("score", "Score", "number", 75, { editable: false, hint: "Worked out from the WhatsApp chat" }),
+  def("closed", "Won / lost on", "datetime", 135, { editable: false }),
   def("added", "Created", "datetime", 135, { editable: false }),
   def("updated", "Last updated", "datetime", 135, { editable: false }),
   def("active", "Last activity", "datetime", 135, { editable: false }),
 ];
 
 
+/** Brand data the column list depends on: temperature categories, pipelines and per-column rules. */
+export interface CrmSheetColumnContext {
+  categories?: CrmCategory[];
+  pipelines?: CrmPipelineDto[];
+  settings?: Pick<CrmSettings, "columnRules" | "currency" | "priorityColors">;
+}
+
 /**
- * The sheet's columns for a brand: the built-ins (named as the team named them in the CRM
- * table) plus every column the team added, typed from its definition. New custom columns
- * appear here with no other change.
+ * The sheet's columns for a brand: the built-ins (named as the team named them) plus every
+ * column the team added, typed from its definition. New custom columns appear here, and so in
+ * forms, filters, imports, exports and the lead panel, with no other change.
  */
-export function sheetColumnDefs(brandColumns: CrmColumn[]): CrmSheetColumnDef[] {
+export function sheetColumnDefs(brandColumns: CrmColumn[], ctx: CrmSheetColumnContext = {}): CrmSheetColumnDef[] {
   const label = new Map(brandColumns.map((c) => [c.key, c.label]));
-  const out = CRM_SHEET_BUILTIN.map((c) => ({ ...c, label: label.get(c.key) ?? c.label }));
+  const rules = ctx.settings?.columnRules ?? {};
+  const pipelines = ctx.pipelines ?? [];
+  const many = pipelines.length > 1;
+  const out = CRM_SHEET_BUILTIN.map((c): CrmSheetColumnDef => {
+    const r = rules[c.key];
+    const own = brandColumns.find((b) => b.key === c.key);
+    const d: CrmSheetColumnDef = {
+      ...c,
+      label: label.get(c.key) ?? r?.label ?? c.label,
+      description: own?.description || r?.description || undefined,
+      required: c.editable ? !!(own?.required || r?.required) : false,
+      managersOnly: c.editable ? (own?.editableBy ?? r?.editableBy) === "managers" : false,
+    };
+    if (c.key === "temperature" && ctx.categories) {
+      d.options = ctx.categories.map((x) => ({ value: x.key, label: x.label }));
+      d.optionColors = Object.fromEntries(ctx.categories.map((x) => [x.key, x.color]));
+    }
+    if (c.key === "pipeline") d.options = pipelines.map((p) => ({ value: p.id, label: p.name }));
+    if (c.key === "pipelineStage") {
+      d.options = pipelines.flatMap((p) => p.stages.map((st) => ({ value: st.id, label: many ? `${p.name}: ${st.label}` : st.label })));
+      d.optionColors = Object.fromEntries(pipelines.flatMap((p) => p.stages.map((st) => [st.id, st.color])));
+    }
+    if (c.key === "priority" && ctx.settings?.priorityColors) d.optionColors = ctx.settings.priorityColors;
+    if (c.key === "dealValue") d.currency = ctx.settings?.currency ?? "INR";
+    return d;
+  });
   for (const c of brandColumns) {
     if (!isCustomColumn(c.key)) continue;
-    out.push({
-      key: c.key,
-      label: c.label,
-      kind: c.type === "select" ? "select" : c.type,
-      width: c.width,
-      editable: true,
-      sortable: true,
-      options: c.type === "select" ? c.options.map((o) => ({ value: o, label: o })) : [],
-      custom: true,
-    });
+    out.push(customDef(c));
   }
   return out;
+}
+
+const KIND_OF: Record<CrmColumnType, CrmSheetKind> = {
+  text: "text", number: "number", date: "date", select: "select", long_text: "long_text", currency: "currency", percent: "percent", datetime: "datetime",
+  phone: "phone", email: "email", url: "url", multiselect: "multiselect", status: "status", checkbox: "checkbox", rating: "rating", user: "user",
+  tags: "tags", formula: "formula", file: "file", link: "link",
+};
+
+/** The sheet column for a column the team added. */
+export function customDef(c: CrmColumn): CrmSheetColumnDef {
+  return {
+    key: c.key,
+    label: c.label,
+    kind: KIND_OF[c.type],
+    width: c.width,
+    editable: c.type !== "formula" && !c.readOnly,
+    sortable: c.type !== "formula",
+    filterable: c.type !== "formula",
+    options: c.options.map((o) => ({ value: o, label: o })),
+    custom: true,
+    description: c.description || undefined,
+    required: c.required,
+    managersOnly: c.editableBy === "managers",
+    defaultValue: c.defaultValue || undefined,
+    optionColors: c.optionColors,
+    currency: c.currency,
+    formula: c.formula || undefined,
+    maxRating: c.maxRating,
+    hint: c.type === "formula" ? "Worked out from the formula" : c.readOnly ? "Read-only: changed only by imports and automations" : undefined,
+  };
 }
 
 export const isFieldKey = (key: string): key is (typeof CRM_FIELDS)[number] => (CRM_FIELDS as readonly string[]).includes(key);
@@ -119,6 +209,12 @@ export interface CrmSheetRowDto extends CrmLeadDto {
   /** Latest note or call typed by the team. */
   lastNote: string | null;
   lastNoteAt: string | null;
+  /** Other leads of the brand with the same phone, email or name. */
+  duplicates: number;
+  /** Next booked site visit / meeting (ISO), if any. */
+  nextMeetingAt: string | null;
+  /** Labels of the leads and people this row's linked-lead and team-member cells point at. */
+  linked: Record<string, string>;
 }
 
 export const leadCode = (n: number) => `L-${n}`;
@@ -136,6 +232,14 @@ export function sheetRawValue(row: CrmSheetRowDto, key: string): string {
     case "company": return row.company ?? "";
     case "source": return row.source;
     case "stage": return row.stage;
+    case "temperature": return row.temperature ?? "";
+    case "pipeline": return row.pipelineId ?? "";
+    case "pipelineStage": return row.pipelineStage ?? "";
+    case "dealValue": return row.dealValue == null ? "" : String(row.dealValue);
+    case "expectedClose": return row.expectedCloseOn ?? "";
+    case "nextAction": return row.nextAction ?? "";
+    case "followUpEvery": return row.followUpEveryDays == null ? "" : String(row.followUpEveryDays);
+    case "closed": return row.closedAt ?? "";
     case "priority": return row.priority ?? "";
     case "owner": return row.ownerId ?? "";
     case "campaign": return row.sourceCode ?? "";
@@ -175,13 +279,72 @@ export const dateTimeText = (iso: string, timeZone?: string) => {
 };
 
 /** The cell as plain text for people and files: labels instead of codes, dates as YYYY-MM-DD. */
-export function sheetTextValue(row: CrmSheetRowDto, col: CrmSheetColumnDef, members: CrmMemberDto[], timeZone?: string): string {
+export function sheetTextValue(row: CrmSheetRowDto, col: CrmSheetColumnDef, members: CrmMemberDto[], timeZone?: string, ctx?: FormulaContext): string {
+  if (col.kind === "formula") return ctx ? formulaText(row, col, members, ctx) : "";
   const raw = sheetRawValue(row, col.key);
   if (!raw) return "";
   if (col.key === "owner") return row.ownerName ?? members.find((m) => m.id === raw)?.name ?? "";
-  if (col.kind === "select") return col.options.find((o) => o.value === raw)?.label ?? raw;
-  if (col.kind === "datetime") return dateTimeText(raw, timeZone);
+  switch (col.kind) {
+    case "select":
+    case "status":
+      return col.options.find((o) => o.value === raw)?.label ?? raw;
+    case "datetime":
+      // Custom date-time cells hold local "YYYY-MM-DDTHH:MM"; built-ins hold ISO times.
+      return /Z$|[+-]\d\d:\d\d$/.test(raw) ? dateTimeText(raw, timeZone) : raw.replace("T", " ");
+    case "user":
+      return members.find((m) => m.id === raw)?.name ?? row.linked[raw] ?? "Former member";
+    case "link":
+      return row.linked[raw] ?? (/^l-?\d+$/i.test(raw) ? raw.toUpperCase() : "Deleted lead");
+    case "checkbox":
+      return raw === "true" ? "Yes" : "";
+    case "file":
+      return fileList(raw).map((f) => f.name).join(", ");
+    case "percent":
+      return `${raw}%`;
+  }
   return raw;
+}
+
+/* --------------------------------- formulas -------------------------------- */
+
+export interface FormulaContext {
+  defs: CrmSheetColumnDef[];
+  today: string;
+}
+
+const parsedFormulas = new Map<string, ReturnType<typeof parseFormula>>();
+function formulaTree(src: string): { ok: true; node: FormulaNode } | { ok: false; error: string } {
+  let p = parsedFormulas.get(src);
+  if (!p) {
+    p = parseFormula(src);
+    if (parsedFormulas.size > 500) parsedFormulas.clear();
+    parsedFormulas.set(src, p);
+  }
+  return p;
+}
+
+/** A formula cell's value: other columns are read by name (or key); formulas can't read formulas. */
+export function formulaText(row: CrmSheetRowDto, col: CrmSheetColumnDef, members: CrmMemberDto[], ctx: FormulaContext): string {
+  if (!col.formula) return "";
+  const tree = formulaTree(col.formula);
+  if (!tree.ok) return `#ERROR: ${tree.error}`;
+  const byName = (name: string) => {
+    const n = name.toLowerCase();
+    return ctx.defs.find((d) => d.key.toLowerCase() === n) ?? ctx.defs.find((d) => d.label.toLowerCase() === n);
+  };
+  const r = evalFormula(
+    tree.node,
+    (name) => {
+      const d = byName(name);
+      if (!d || d.kind === "formula") return undefined;
+      // Numbers and dates as stored; choices and people as their names.
+      if (NUMERIC_KINDS.includes(d.kind) || d.kind === "date") return sheetRawValue(row, d.key);
+      if (d.kind === "datetime") return sheetRawValue(row, d.key).slice(0, 10);
+      return sheetTextValue(row, d, members);
+    },
+    { today: ctx.today },
+  );
+  return r.ok ? r.value : r.error;
 }
 
 /* ------------------------------ reading input ------------------------------ */
@@ -265,8 +428,9 @@ export function parseSheetInput(col: CrmSheetColumnDef, text: string, ctx: { mem
   const ok = (value: string): ParsedCell => ({ ok: true, value });
   if (!col.editable) return fail(`"${col.label}" is filled in automatically`);
   if (!v) {
-    if (col.key === "stage" || col.key === "source") return fail(`"${col.label}" can't be empty`);
+    if (col.key === "stage" || col.key === "source" || col.key === "pipeline" || col.key === "pipelineStage") return fail(`"${col.label}" can't be empty`);
     if (col.key === "notes") return fail("Type the note to add");
+    if (col.required) return fail(`"${col.label}" is required`);
     return ok("");
   }
   const lower = v.toLowerCase();
@@ -275,8 +439,25 @@ export function parseSheetInput(col: CrmSheetColumnDef, text: string, ctx: { mem
       const m = ctx.members.find((p) => p.id === v || p.name.toLowerCase() === lower);
       return m ? ok(m.id) : fail(`"${v}" isn't in this brand's team`);
     }
-    const o = col.options.find((x) => x.value.toLowerCase() === lower || x.label.toLowerCase() === lower);
+    // A pipeline stage is also found by its name alone ("Negotiation" for "Sales: Negotiation").
+    const o =
+      col.options.find((x) => x.value.toLowerCase() === lower || x.label.toLowerCase() === lower) ??
+      (col.key === "pipelineStage" ? col.options.find((x) => x.label.toLowerCase().endsWith(`: ${lower}`)) : undefined);
+    if (col.key === "temperature" && (lower === "auto" || lower === "automatic")) return ok("");
     return o ? ok(o.value) : fail(`"${col.label}" must be one of: ${col.options.map((x) => x.label).join(", ")}`);
+  }
+  if (col.key === "score") {
+    if (lower === "auto" || lower === "automatic") return ok("");
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 0 && n <= 100 ? ok(String(n)) : fail("A score is a whole number from 0 to 100");
+  }
+  if (col.key === "followUpEvery") {
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 && n <= 365 ? ok(String(n)) : fail("Repeat every 1 to 365 days");
+  }
+  if (col.kind === "currency") {
+    const n = v.replace(/,/g, "").replace(/^[₹$€£]\s*/, "");
+    return /^\d+(\.\d{1,2})?$/.test(n) && Number(n) <= 1e13 ? ok(n) : fail(`"${col.label}" needs an amount`);
   }
   switch (col.kind) {
     case "date": {
@@ -306,17 +487,45 @@ export function parseSheetInput(col: CrmSheetColumnDef, text: string, ctx: { mem
   return ok(v.slice(0, col.key === "name" || col.key === "company" ? 120 : 200));
 }
 
-/** Custom date/number/select columns go through the CRM table's own rules too. */
-export function parseCustomInput(col: CrmColumn, text: string, today: string): ParsedCell {
+const NEEDS: Partial<Record<CrmColumnType, string>> = {
+  number: "a number", currency: "an amount", percent: "a percentage", date: "a date", datetime: "a date and time, like 2026-12-31 14:30",
+  select: "one of its choices", status: "one of its choices", multiselect: "its choices, separated by commas", checkbox: "yes or no",
+  rating: "a rating", phone: "a phone number", email: "an email address", url: "a web link (http or https)", file: "a link to the file",
+  user: "a member of the team", link: "a lead id like L-123",
+};
+
+/** Custom columns go through the CRM table's own rules (customValue), with friendlier dates, people and lead ids. */
+export function parseCustomInput(col: CrmColumn, text: string, today: string, members: CrmMemberDto[] = []): ParsedCell {
+  const fail = (): ParsedCell => ({ ok: false, error: `"${col.label}" needs ${NEEDS[col.type] ?? "a valid value"}` });
+  if (col.type === "formula") return { ok: false, error: `"${col.label}" is worked out from its formula` };
+  const v = text.trim();
+  if (!v && col.type !== "checkbox") return col.required ? { ok: false, error: `"${col.label}" is required` } : { ok: true, value: "" };
   if (col.type === "date") {
-    const v = text.trim();
-    if (!v) return { ok: true, value: "" };
     const d = parseDay(v, today);
-    return d ? { ok: true, value: d } : { ok: false, error: `"${col.label}" needs a date` };
+    return d ? { ok: true, value: d } : fail();
+  }
+  if (col.type === "datetime") {
+    const m = /^(.+?)[ T](\d{1,2}):(\d{2})(?:\s*(am|pm))?$/i.exec(v);
+    const d = parseDay(m ? m[1]! : v, today);
+    if (!d) return fail();
+    if (!m) return { ok: true, value: `${d}T00:00` };
+    let h = +m[2]!;
+    if (m[4]) h = (h % 12) + (m[4].toLowerCase() === "pm" ? 12 : 0);
+    return h < 24 && +m[3]! < 60 ? { ok: true, value: `${d}T${String(h).padStart(2, "0")}:${m[3]}` } : fail();
+  }
+  if (col.type === "user") {
+    const m = members.find((p) => p.id === v || p.name.toLowerCase() === v.toLowerCase());
+    return m ? { ok: true, value: m.id } : fail();
+  }
+  if (col.type === "link") {
+    // The API turns "L-123" into the lead's id (and checks it belongs to the brand).
+    if (/^l-?\d{1,9}$/i.test(v)) return { ok: true, value: `L-${v.replace(/\D/g, "")}` };
+    return customValue(col, v) ? { ok: true, value: v.toLowerCase() } : fail();
   }
   const value = customValue(col, text);
-  if (value === null) return { ok: false, error: `"${col.label}" needs ${col.type === "number" ? "a number" : "one of its choices"}` };
-  return { ok: true, value: value.slice(0, 500) };
+  if (value === null) return fail();
+  if (!value && col.required) return { ok: false, error: `"${col.label}" is required` };
+  return { ok: true, value };
 }
 
 /** Applies checked values (from parseSheetInput) to a row, for an optimistic update. */
@@ -344,6 +553,20 @@ export function applySheetValues(row: CrmSheetRowDto, values: Record<string, str
         }
         break;
       case "tags": next.tags = parseTags(v); break;
+      case "temperature":
+        next.temperature = v || next.temperature;
+        next.temperatureManual = !!v;
+        break;
+      case "score":
+        next.scoreManual = !!v;
+        next.score = v ? Number(v) : next.autoScore;
+        break;
+      case "pipeline": next.pipelineId = v || null; break;
+      case "pipelineStage": next.pipelineStage = v || null; break;
+      case "dealValue": next.dealValue = v ? Number(v) : null; break;
+      case "expectedClose": next.expectedCloseOn = v || null; break;
+      case "nextAction": next.nextAction = v || null; break;
+      case "followUpEvery": next.followUpEveryDays = v ? Number(v) : null; break;
       default:
         if (isFieldKey(key)) {
           if (v) next.fields[key] = v;
@@ -370,18 +593,43 @@ export const CRM_FILTER_OP_LABEL: Record<CrmFilterOp, string> = {
 /** Ops that make sense per kind of column. */
 export function filterOpsFor(kind: CrmSheetKind): CrmFilterOp[] {
   switch (kind) {
-    case "select": return ["in", "not_in", "equals", "not_equals", "empty", "not_empty"];
+    case "select":
+    case "status":
+    case "user": return ["in", "not_in", "equals", "not_equals", "empty", "not_empty"];
+    case "multiselect": return ["in", "contains", "empty", "not_empty"];
     case "date":
     case "datetime": return ["between", "gte", "lte", "equals", "empty", "not_empty"];
-    case "number": return ["equals", "gte", "lte", "between", "empty", "not_empty"];
+    case "number":
+    case "currency":
+    case "percent":
+    case "rating": return ["equals", "gte", "lte", "between", "empty", "not_empty"];
     case "tags": return ["in", "contains", "empty", "not_empty"];
     case "notes": return ["contains", "not_contains", "empty", "not_empty"];
+    case "checkbox": return ["not_empty", "empty"];
+    case "formula": return [];
     default: return ["contains", "not_contains", "equals", "not_equals", "empty", "not_empty"];
   }
 }
 
-/** Filter keys that are not columns. "hot": a score of 70+ or High priority. */
-export const CRM_PSEUDO_FILTERS = ["hot"] as const;
+/**
+ * Conditions that are not one column, usable in filters, views and colour rules:
+ *  hot: temperature Hot · duplicate: another lead has the same phone, email or name ·
+ *  missing_required: a required column is empty · overdue: open lead, follow-up date passed ·
+ *  meeting_upcoming: a site visit/meeting is booked ahead · not_contacted: open lead not
+ *  reached for `value` days (default 7) · high_value: deal value at least the brand's threshold.
+ */
+export const CRM_PSEUDO_FILTERS = ["hot", "duplicate", "missing_required", "overdue", "meeting_upcoming", "not_contacted", "high_value"] as const;
+export type CrmPseudoFilter = (typeof CRM_PSEUDO_FILTERS)[number];
+export const CRM_PSEUDO_LABEL: Record<CrmPseudoFilter, string> = {
+  hot: "Hot lead",
+  duplicate: "Possible duplicate",
+  missing_required: "Missing required information",
+  overdue: "Follow-up overdue",
+  meeting_upcoming: "Meeting or site visit coming up",
+  not_contacted: "Not contacted recently",
+  high_value: "High-value opportunity",
+};
+export const isPseudoFilter = (key: string): key is CrmPseudoFilter => (CRM_PSEUDO_FILTERS as readonly string[]).includes(key);
 
 const filterValue = z.string().max(200);
 export const crmSheetFilterSchema = z.object({
@@ -400,8 +648,42 @@ export type CrmSheetSort = z.infer<typeof crmSheetSortSchema>;
 export const CRM_ARCHIVE_SCOPES = ["active", "archived", "all"] as const;
 export type CrmArchiveScope = (typeof CRM_ARCHIVE_SCOPES)[number];
 
-export const CRM_FORMAT_COLORS = ["red", "amber", "green", "blue", "purple", "gray"] as const;
-export type CrmFormatColor = (typeof CRM_FORMAT_COLORS)[number];
+export const CRM_FORMAT_COLORS = CRM_COLORS;
+export type CrmFormatColor = CrmColor;
+
+/** Small markers a colour rule can add, so colour is never the only signal. */
+export const CRM_FORMAT_ICONS = ["flag", "alert", "fire", "clock", "star", "check", "copy"] as const;
+export type CrmFormatIcon = (typeof CRM_FORMAT_ICONS)[number];
+
+export const crmFormatRuleSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+  name: z.string().trim().max(60).default(""),
+  enabled: z.boolean().default(true),
+  match: z.enum(["all", "any"]).default("all"),
+  conditions: z.array(crmSheetFilterSchema).min(1).max(8),
+  /** background colour */
+  fill: z.enum(CRM_COLORS).nullable().default(null),
+  /** text colour */
+  text: z.enum(CRM_COLORS).nullable().default(null),
+  bold: z.boolean().default(false),
+  /** cell: the columns the conditions are on · columns: the columns listed · row: the whole row */
+  scope: z.enum(["cell", "columns", "row"]).default("cell"),
+  columns: z.array(z.string().max(40)).max(40).default([]),
+  icon: z.enum(CRM_FORMAT_ICONS).nullable().default(null),
+});
+export type CrmSheetFormatRule = z.infer<typeof crmFormatRuleSchema>;
+
+/** Rules saved before multi-condition rules ({key, op, value, color, wholeRow}) become the new shape. */
+function upgradeFormat(raw: unknown, i: number): unknown {
+  if (!raw || typeof raw !== "object" || "conditions" in raw) return raw;
+  const r = raw as { key?: string; op?: string; value?: string; values?: string[]; to?: string; color?: string; wholeRow?: boolean };
+  return {
+    id: `rule${i + 1}`,
+    conditions: [{ key: r.key, op: r.op, value: r.value, values: r.values, to: r.to }],
+    fill: r.color ?? "amber",
+    scope: r.wholeRow || r.key === "hot" ? "row" : "cell",
+  };
+}
 
 export const crmSheetViewConfigSchema = z.object({
   /** Column order and per-view width / hidden. Columns not listed follow, shown. */
@@ -412,11 +694,14 @@ export const crmSheetViewConfigSchema = z.object({
   filters: z.array(crmSheetFilterSchema).max(20).default([]),
   q: z.string().max(120).default(""),
   archived: z.enum(CRM_ARCHIVE_SCOPES).default("active"),
-  /** Conditional formatting: rows matching the rule get the colour on that column's cells (or the whole row). */
-  formats: z.array(crmSheetFilterSchema.extend({ color: z.enum(CRM_FORMAT_COLORS), wholeRow: z.boolean().default(false) })).max(20).default([]),
+  /** Conditional formatting, first matching rule wins per cell. */
+  formats: z.preprocess((v) => (Array.isArray(v) ? v.map(upgradeFormat) : v), z.array(crmFormatRuleSchema).max(30)).default([]),
+  /** Rows grouped under headers by this column's value. */
+  groupBy: z.string().regex(/^[A-Za-z0-9_]{1,40}$/).nullable().default(null),
+  /** Per-view column colours (a tint on the whole column). */
+  columnColors: z.record(z.string().max(40), z.enum(CRM_COLORS)).default({}),
 });
 export type CrmSheetViewConfig = z.infer<typeof crmSheetViewConfigSchema>;
-export type CrmSheetFormatRule = CrmSheetViewConfig["formats"][number];
 
 export const crmSheetQuerySchema = z.object({
   brandId: z.string().min(1),
@@ -428,8 +713,23 @@ export const crmSheetQuerySchema = z.object({
   limit: z.number().int().min(1).max(CRM_SHEET_MAX_PAGE).default(200),
   /** The viewer's date, so "today" follows their clock. */
   today: z.string().date(),
+  /** Grouped views sort by the group column first. */
+  groupBy: z.string().regex(/^[A-Za-z0-9_]{1,40}$/).nullable().optional(),
 });
 export type CrmSheetQueryInput = z.input<typeof crmSheetQuerySchema>;
+
+export const crmSheetGroupsSchema = crmSheetQuerySchema.omit({ offset: true, limit: true }).extend({ groupBy: z.string().regex(/^[A-Za-z0-9_]{1,40}$/) });
+export type CrmSheetGroupsInput = z.input<typeof crmSheetGroupsSchema>;
+
+/** One group of a grouped view, in the order the rows come. value "" = no value. */
+export interface CrmSheetGroupDto {
+  value: string;
+  count: number;
+}
+
+/** Kinds a view can be grouped by. */
+export const groupable = (c: CrmSheetColumnDef) =>
+  ["select", "status", "user", "checkbox", "rating", "text", "date", "phone", "email"].includes(c.kind) && c.key !== "id" && c.key !== "name" && c.key !== "phone" && c.key !== "email";
 export type CrmSheetQuery = z.output<typeof crmSheetQuerySchema>;
 
 export interface CrmSheetPageDto {
@@ -449,6 +749,9 @@ export interface CrmSheetMetaDto {
   canManage: boolean;
   views: CrmSavedViewDto[];
   counts: { active: number; archived: number };
+  /** The brand's CRM settings (categories, colours, thresholds) and pipelines. */
+  settings: CrmSettings;
+  pipelines: CrmPipelineDto[];
 }
 
 export interface CrmSheetChangesDto {
@@ -593,31 +896,47 @@ export interface CrmAuditEventDto {
   createdAt: string;
 }
 
+const OPEN: CrmSheetFilter = { key: "stage", op: "not_in", values: ["won", "lost"] };
+
 /** Built-in views. They are filters over the same leads, never copies. */
 export const CRM_PRESET_VIEWS: { id: string; name: string; config: Partial<CrmSheetViewConfig> }[] = [
   { id: "all", name: "All leads", config: {} },
-  { id: "new", name: "New leads", config: { filters: [{ key: "stage", op: "in", values: ["new"] }] } },
-  { id: "hot", name: "Hot leads", config: { filters: [{ key: "hot", op: "equals", value: "yes" }], sort: [{ key: "score", dir: "desc" }] } },
-  {
-    id: "followups",
-    name: "Follow-ups due",
-    config: { filters: [{ key: "followUp", op: "lte", value: "@today" }, { key: "stage", op: "not_in", values: ["won", "lost"] }], sort: [{ key: "followUp", dir: "asc" }] },
-  },
-  { id: "mine", name: "Assigned to me", config: { filters: [{ key: "owner", op: "in", values: ["@me"] }] } },
-  { id: "converted", name: "Converted", config: { filters: [{ key: "stage", op: "in", values: ["won"] }] } },
-  {
-    id: "inactive",
-    name: "Inactive (30+ days)",
-    config: { filters: [{ key: "active", op: "lte", value: "@today-30" }, { key: "stage", op: "not_in", values: ["won", "lost"] }], sort: [{ key: "active", dir: "asc" }] },
-  },
+  { id: "hot", name: "Hot", config: { filters: [{ key: "temperature", op: "in", values: ["hot"] }], sort: [{ key: "score", dir: "desc" }] } },
+  { id: "warm", name: "Warm", config: { filters: [{ key: "temperature", op: "in", values: ["warm"] }], sort: [{ key: "score", dir: "desc" }] } },
+  { id: "cold", name: "Cold", config: { filters: [{ key: "temperature", op: "in", values: ["cold"] }], sort: [{ key: "score", dir: "desc" }] } },
+  { id: "new", name: "New", config: { filters: [{ key: "stage", op: "in", values: ["new"] }], sort: [{ key: "added", dir: "desc" }] } },
+  { id: "mine", name: "My leads", config: { filters: [{ key: "owner", op: "in", values: ["@me"] }] } },
+  { id: "unassigned", name: "Unassigned", config: { filters: [{ key: "owner", op: "empty" }, OPEN] } },
+  { id: "today", name: "Follow-ups today", config: { filters: [{ key: "followUp", op: "equals", value: "@today" }, OPEN] } },
+  { id: "followups", name: "Overdue", config: { filters: [{ key: "overdue", op: "equals", value: "yes" }], sort: [{ key: "followUp", dir: "asc" }] } },
+  { id: "meetings", name: "Upcoming meetings", config: { filters: [{ key: "meeting_upcoming", op: "equals", value: "yes" }] } },
+  { id: "high_value", name: "High value", config: { filters: [{ key: "high_value", op: "equals", value: "yes" }, OPEN], sort: [{ key: "dealValue", dir: "desc" }] } },
+  { id: "inactive", name: "Inactive", config: { filters: [{ key: "active", op: "lte", value: "@inactive" }, OPEN], sort: [{ key: "active", dir: "asc" }] } },
+  { id: "converted", name: "Converted", config: { filters: [{ key: "stage", op: "in", values: ["won"] }], sort: [{ key: "closed", dir: "desc" }] } },
+  { id: "lost", name: "Lost", config: { filters: [{ key: "stage", op: "in", values: ["lost"] }], sort: [{ key: "closed", dir: "desc" }] } },
   { id: "archived", name: "Archived", config: { archived: "archived" } },
 ];
 
 export const viewConfig = (partial: Partial<CrmSheetViewConfig> = {}): CrmSheetViewConfig => crmSheetViewConfigSchema.parse(partial);
 
-/** "@today-30" → a date; "@me" → the viewer's id; anything else as is. */
-export function resolveToken(value: string, ctx: { today: string; me: string }): string {
+/** What tokens and pseudo-filters need besides the row. */
+export interface CrmFilterContext {
+  today: string;
+  me: string;
+  /** days of inactivity (brand setting) for "@inactive" */
+  inactiveDays?: number;
+  /** deal value threshold (brand setting) for "high_value" */
+  highValue?: number;
+  /** all of the sheet's columns, for "missing_required" */
+  defs?: CrmSheetColumnDef[];
+  /** now, for "meeting_upcoming" (defaults to the clock) */
+  now?: Date;
+}
+
+/** "@today-30" → a date; "@me" → the viewer's id; "@inactive" → today minus the inactivity days; anything else as is. */
+export function resolveToken(value: string, ctx: CrmFilterContext): string {
   if (value === "@me") return ctx.me;
+  if (value === "@inactive") return addDays(ctx.today, -(ctx.inactiveDays ?? 14));
   const m = /^@today([+-]\d{1,4})?$/.exec(value);
   if (m) return m[1] ? addDays(ctx.today, Number(m[1])) : ctx.today;
   return value;
@@ -627,22 +946,35 @@ export function resolveToken(value: string, ctx: { today: string; me: string }):
  * Whether a row passes a filter, worked out in the browser. Used for conditional formatting
  * and to pre-fill new rows; the server runs the same rules in SQL for the real query.
  */
-export function matchesSheetFilter(row: CrmSheetRowDto, f: CrmSheetFilter, cols: CrmSheetColumnDef[], ctx: { today: string; me: string }): boolean {
-  if (f.key === "hot") return (row.score ?? 0) >= 70 || row.priority === "high";
+export function matchesSheetFilter(row: CrmSheetRowDto, f: CrmSheetFilter, cols: CrmSheetColumnDef[], ctx: CrmFilterContext): boolean {
+  if (isPseudoFilter(f.key)) {
+    const yes = pseudoMatch(row, f.key, f.value, cols, ctx);
+    return f.op === "not_equals" ? !yes : yes;
+  }
   const col = cols.find((c) => c.key === f.key);
-  if (!col) return false;
+  if (!col || col.kind === "formula") return false;
   const raw = sheetRawValue(row, col.key);
   const comparable = col.kind === "datetime" ? raw.slice(0, 10) : raw;
   const val = f.value === undefined ? "" : resolveToken(f.value, ctx);
   const values = (f.values ?? []).map((v) => resolveToken(v, ctx));
-  const num = col.kind === "number";
-  const cmp = (a: string, b: string) => (num ? Number(a) - Number(b) : a < b ? -1 : a > b ? 1 : 0);
+  const num = NUMERIC_KINDS.includes(col.kind) || col.key === "id";
+  const cmp = (a: string, b: string) => (num ? Number(a.replace(/^L-/i, "")) - Number(b.replace(/^L-/i, "")) : a < b ? -1 : a > b ? 1 : 0);
   const lower = raw.toLowerCase();
-  const tags = col.kind === "tags" ? row.tags.map((t) => t.toLowerCase()) : [];
+  const tags = col.kind === "tags" ? (col.custom ? splitList(raw) : row.tags).map((t) => t.toLowerCase()) : col.kind === "multiselect" ? splitList(raw).map((t) => t.toLowerCase()) : [];
+  if (col.kind === "multiselect") {
+    switch (f.op) {
+      case "in": return values.some((v) => tags.includes(v.toLowerCase()));
+      case "contains": return tags.some((t) => t.includes(val.toLowerCase()));
+      case "empty": return !raw;
+      case "not_empty": return !!raw;
+      default: return false;
+    }
+  }
   switch (f.op) {
     case "empty": return !raw;
     case "not_empty": return !!raw;
     case "contains": return col.kind === "tags" ? tags.some((t) => t.includes(val.toLowerCase())) : lower.includes(val.toLowerCase());
+    // (equals on a number compares numerically; on text, without case)
     case "not_contains": return !lower.includes(val.toLowerCase());
     case "equals": return num ? !!raw && Number(raw) === Number(val) : comparable.toLowerCase() === val.toLowerCase();
     case "not_equals": return comparable.toLowerCase() !== val.toLowerCase();
@@ -658,12 +990,31 @@ export function matchesSheetFilter(row: CrmSheetRowDto, f: CrmSheetFilter, cols:
   }
 }
 
+const isOpen = (row: CrmSheetRowDto) => row.stage !== "won" && row.stage !== "lost";
+
+/** A condition that isn't one column (see CRM_PSEUDO_FILTERS). */
+export function pseudoMatch(row: CrmSheetRowDto, key: CrmPseudoFilter, value: string | undefined, cols: CrmSheetColumnDef[], ctx: CrmFilterContext): boolean {
+  switch (key) {
+    case "hot": return row.temperature === "hot";
+    case "duplicate": return row.duplicates > 0;
+    case "missing_required":
+      return (ctx.defs ?? cols).some((d) => d.required && d.kind !== "formula" && !sheetRawValue(row, d.key).trim());
+    case "overdue": return isOpen(row) && !!row.followUpOn && row.followUpOn < ctx.today;
+    case "meeting_upcoming": return !!row.nextMeetingAt && Date.parse(row.nextMeetingAt) >= (ctx.now ?? new Date()).getTime() - 3_600_000;
+    case "not_contacted": {
+      const days = Number(value) > 0 ? Number(value) : 7;
+      return isOpen(row) && (!row.lastContactedAt || row.lastContactedAt.slice(0, 10) <= addDays(ctx.today, -days));
+    }
+    case "high_value": return row.dealValue != null && row.dealValue >= (ctx.highValue ?? 5_000_000);
+  }
+}
+
 /**
  * Values a new row starts with in the current view, so it stays visible: the single choice of
  * an "is"/"is any of" filter on stage, source, priority or owner. Stage "new" and source
  * "other" otherwise.
  */
-export function defaultValuesFor(filters: CrmSheetFilter[], ctx: { today: string; me: string }): Record<string, string> {
+export function defaultValuesFor(filters: CrmSheetFilter[], ctx: CrmFilterContext): Record<string, string> {
   const out: Record<string, string> = { stage: "new", source: "other" };
   for (const f of filters) {
     if (!["stage", "source", "priority", "owner"].includes(f.key)) continue;
@@ -671,6 +1022,8 @@ export function defaultValuesFor(filters: CrmSheetFilter[], ctx: { today: string
     if (one) out[f.key] = resolveToken(one, ctx);
   }
   if (filters.some((f) => f.key === "hot")) out.priority = "high";
+  const temp = filters.find((f) => f.key === "temperature" && f.op === "in" && f.values?.length === 1);
+  if (temp) out.temperature = temp.values![0]!;
   return out;
 }
 

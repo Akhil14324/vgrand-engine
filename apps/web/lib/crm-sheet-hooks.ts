@@ -19,6 +19,7 @@ import type {
   CrmSheetViewConfig,
   CrmStreamEvent,
   CrmArchiveScope,
+  CrmSheetGroupDto,
 } from "@catgpt/types";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -53,14 +54,25 @@ export function refreshCrmView(qc: QueryClient) {
 }
 
 export const useSheetMeta = (brandId: string) =>
-  useQuery({ queryKey: sheetKeys.meta(brandId), queryFn: () => apiFetch<CrmSheetMetaDto>(`/crm/sheet/meta?brandId=${encodeURIComponent(brandId)}`), staleTime: 30_000 });
+  useQuery({ queryKey: sheetKeys.meta(brandId), enabled: !!brandId, queryFn: () => apiFetch<CrmSheetMetaDto>(`/crm/sheet/meta?brandId=${encodeURIComponent(brandId)}`), staleTime: 30_000 });
 
 export interface SheetQueryState {
   filters: CrmSheetFilter[];
   sort: CrmSheetSort[];
   q: string;
   archived: CrmArchiveScope;
+  /** grouped views come sorted by the group column first */
+  groupBy?: string | null;
 }
+
+/** The groups of a grouped view, in row order, with their sizes. */
+export const useSheetGroups = (brandId: string, query: SheetQueryState) =>
+  useQuery({
+    queryKey: ["crm", "sheet", brandId, "groups", JSON.stringify(query)],
+    enabled: !!query.groupBy,
+    queryFn: () => apiFetch<{ groups: CrmSheetGroupDto[] }>("/crm/sheet/groups", { method: "POST", json: { brandId, ...query, today: localDay() } }),
+    placeholderData: (prev) => prev,
+  });
 
 const fetchBlock = (brandId: string, query: SheetQueryState, i: number) =>
   apiFetch<CrmSheetPageDto>("/crm/sheet/query", { method: "POST", json: { brandId, ...query, today: localDay(), offset: i * BLOCK, limit: BLOCK } });

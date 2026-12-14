@@ -82,6 +82,9 @@ model Brand {
   crmLeads            CrmLead[]
   crmSavedViews       CrmSavedView[]
   crmAuditEvents      CrmAuditEvent[]
+  crmSettings         CrmSettings?
+  crmPipelines        CrmPipeline[]
+  crmAutomations      CrmAutomation[]
   crmInstagramRoutes  CrmInstagramRoute[]
   marketingThreads    MarketingThread[]
   marketingRules      MarketingRule[]
@@ -1736,10 +1739,37 @@ model CrmLead {
   lastContactedAt DateTime?
   /// Archived leads are hidden from the CRM lists and reminders until restored.
   archivedAt      DateTime?
+  /// Temperature category key (CrmSettings categories: hot, warm, cold, …).
+  temperature       String?
+  /// Set by a person: automatic scoring never changes it until handed back.
+  temperatureManual Boolean   @default(false)
+  /// `score` was set by a person; `autoScore` keeps what the rules say meanwhile.
+  scoreManual       Boolean   @default(false)
+  autoScore         Int?
+  /// [{key,label,points}] behind autoScore.
+  scoreReasons      Json      @default("[]")
+  scoredAt          DateTime?
+  /// CrmPipeline id and the stage id inside it.
+  pipelineId        String?
+  pipelineStage     String?
+  stageChangedAt    DateTime?
+  dealValue         Decimal?  @db.Decimal(15, 2)
+  /// % chance to win; null uses the stage's.
+  dealProbability   Int?
+  expectedCloseOn   DateTime? @db.Date
+  /// When it was won or lost.
+  closedAt          DateTime?
+  lostReason        String?
+  nextAction        String?
+  /// Once a follow-up is done, the next is set this many days later.
+  followUpEveryDays Int?
+  /// The team's first call, note or reply after the lead arrived (response-time reports).
+  firstResponseAt   DateTime?
   lastActivityAt DateTime      @default(now())
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   activities     CrmActivity[]
+  scoreEvents    CrmScoreEvent[]
 
   @@unique([brandId, phone])
   @@unique([brandId, igUserId])
@@ -1748,6 +1778,88 @@ model CrmLead {
   @@index([brandId, followUpOn])
   @@index([brandId, updatedAt])
   @@index([brandId, archivedAt])
+  @@index([brandId, temperature])
+  @@index([brandId, pipelineId, pipelineStage])
+  @@index([brandId, createdAt])
+  @@index([brandId, email])
+}
+
+/// Brand-wide CRM settings: temperature categories, scoring, colours, alerts (CrmSettings in packages/types/src/crm-intel.ts).
+model CrmSettings {
+  brandId   String   @id
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  config    Json
+  updatedAt DateTime @updatedAt
+}
+
+/// A sales pipeline of a brand. stages: CrmPipelineStage[] (packages/types/src/crm-pipeline.ts).
+model CrmPipeline {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name      String
+  position  Int      @default(0)
+  isDefault Boolean  @default(false)
+  stages    Json
+  /// Days in one stage before a deal counts as rotting; null = never.
+  rotDays   Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([brandId, position])
+}
+
+/// Score and temperature history of a lead: automatic changes and overrides by people.
+model CrmScoreEvent {
+  id          String   @id @default(uuid())
+  leadId      String
+  lead        CrmLead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  score       Int?
+  temperature String?
+  /// auto | manual | reset
+  kind        String
+  reason      String?
+  userId      String?
+  createdAt   DateTime @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+/// "When → if → then" rule of a brand's CRM. config: CrmAutomationConfig (packages/types/src/crm-automation.ts).
+model CrmAutomation {
+  id          String             @id @default(uuid())
+  brandId     String
+  brand       Brand              @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name        String
+  enabled     Boolean            @default(true)
+  trigger     String
+  config      Json
+  createdById String?
+  runCount    Int                @default(0)
+  lastRunAt   DateTime?
+  lastError   String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  runs        CrmAutomationRun[]
+
+  @@index([brandId, trigger])
+}
+
+/// One execution of an automation. (automationId, dedupeKey) is unique: an event never runs a rule twice.
+model CrmAutomationRun {
+  id           String        @id @default(uuid())
+  automationId String
+  automation   CrmAutomation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  brandId      String
+  leadId       String?
+  dedupeKey    String
+  /// running | ok | error | skipped
+  status       String
+  detail       String        @default("")
+  createdAt    DateTime      @default(now())
+
+  @@unique([automationId, dedupeKey])
+  @@index([brandId, createdAt])
 }
 
 /// A saved Sheets View of a brand's leads: columns, sort and filters. Personal, or shared with the team.
@@ -1796,7 +1908,7 @@ model CrmActivity {
   id        String   @id @default(uuid())
   leadId    String
   lead      CrmLead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  /// "note" | "call" | "created" | "stage" | "owner" | "followup" | "instagram" | "merge" | "edit" | "archive" | "restore"
+  /// "note" | "call" | "created" | "stage" | "owner" | "followup" | "followup_done" | "instagram" | "merge" | "edit" | "archive" | "restore" | "score" | "automation"
   kind      String
   text      String   @db.Text
   /// null = recorded automatically.

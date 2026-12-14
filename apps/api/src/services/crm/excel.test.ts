@@ -25,6 +25,7 @@ const lead = (over: Partial<CrmLeadDto> = {}): CrmLeadDto => ({
   tags: [],
   lastContactedAt: null,
   archivedAt: null,
+  temperature: null, temperatureManual: false, scoreManual: false, autoScore: null, scoreReasons: [], pipelineId: null, pipelineStage: null, stageChangedAt: null, dealValue: null, dealProbability: null, expectedCloseOn: null, closedAt: null, nextAction: null, followUpEveryDays: null, lostReason: null,
   updatedAt: "2026-12-08T11:30:00.000Z",
   createdAt: "2026-12-01T09:00:00.000Z",
   lastActivityAt: "2026-12-08T11:30:00.000Z",

@@ -4,8 +4,8 @@ import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Download, FileSpreadsheet, Grid3x3, Instagram, LayoutList, Plus, Table2, Upload, Users } from "lucide-react";
-import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmLeadDto } from "@catgpt/types";
+import { ArrowLeft, BarChart3, Copy, Download, FileSpreadsheet, Grid3x3, Instagram, Kanban, LayoutList, Plus, Settings2, Sparkles, Table2, Upload, Users } from "lucide-react";
+import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmCategory, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -21,9 +21,15 @@ import { LeadTable } from "./lead-table";
 import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
 import { SiteVisits } from "./site-visits";
 import { SheetsView } from "./sheets/sheets-view";
+import { AnalyticsView } from "./analytics-view";
+import { AssistantPanel } from "./assistant-panel";
+import { TemperatureChip } from "./colors";
+import { DuplicatesDialog } from "./duplicates-dialog";
+import { PipelineView } from "./pipeline-view";
+import { CrmSettingsDialog } from "./settings/crm-settings-dialog";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
-const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", page: 1 };
+const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", temperature: "", pipelineId: "", page: 1 };
 const PAGE_SIZE = 100;
 const VIEW_KEY = "crm-view";
 type View = "list" | "table";
@@ -35,15 +41,24 @@ const savedView = (): View => {
   }
 };
 
-/** The CRM's two interfaces over the same leads: the CRM View and the spreadsheet-style Sheets View. */
-type Mode = "crm" | "sheets";
+/** Interfaces over the same leads: the CRM View, the spreadsheet-style Sheets View, the Pipeline board and Analytics. */
+type Mode = "crm" | "sheets" | "pipeline" | "analytics";
+const MODES: Mode[] = ["crm", "sheets", "pipeline", "analytics"];
+const isMode = (m: string | null): m is Mode => !!m && (MODES as string[]).includes(m);
 const MODE_KEY = "crm-mode";
 const savedMode = (): Mode => {
   try {
-    return localStorage.getItem(MODE_KEY) === "sheets" ? "sheets" : "crm";
+    const m = localStorage.getItem(MODE_KEY);
+    return isMode(m) ? m : "crm";
   } catch {
     return "crm";
   }
+};
+const MODE_TAB: Record<Mode, [string, string, React.ComponentType<{ className?: string }>]> = {
+  crm: ["CRM View", "CRM", Users],
+  sheets: ["Sheets View", "Sheets", Grid3x3],
+  pipeline: ["Pipeline", "Pipeline", Kanban],
+  analytics: ["Analytics", "Stats", BarChart3],
 };
 
 export function CrmView() {
@@ -52,7 +67,7 @@ export function CrmView() {
   const [mode, setModeState] = useState<Mode>("crm");
   useEffect(() => {
     const asked = params.get("mode");
-    setModeState(asked === "sheets" || asked === "crm" ? asked : savedMode());
+    setModeState(isMode(asked) ? asked : savedMode());
   }, [params]);
   const setMode = (m: Mode) => {
     setModeState(m);
@@ -77,31 +92,35 @@ export function CrmView() {
           </div>
           {/* Keyed by mode: the hand-drawn fill of a Button is drawn once, so a switched button is remounted to redraw. */}
           <div className="flex shrink-0 overflow-hidden rounded-md border" role="tablist" aria-label="CRM interface">
-            <Button key={`crm-${mode}`} size="sm" variant={mode === "crm" ? "default" : "ghost"} className="rounded-none" role="tab" aria-selected={mode === "crm"} onClick={() => setMode("crm")}>
-              <Users className="size-4" /> <span className="hidden sm:inline">CRM View</span><span className="sm:hidden">CRM</span>
-            </Button>
-            <Button key={`sheets-${mode}`} size="sm" variant={mode === "sheets" ? "default" : "ghost"} className="rounded-none" role="tab" aria-selected={mode === "sheets"} onClick={() => setMode("sheets")}>
-              <Grid3x3 className="size-4" /> <span className="hidden sm:inline">Sheets View</span><span className="sm:hidden">Sheets</span>
-            </Button>
+            {MODES.map((m) => {
+              const [long, short, Icon] = MODE_TAB[m];
+              return (
+                <Button key={`${m}-${mode}`} size="sm" variant={mode === m ? "default" : "ghost"} className="rounded-none px-2 sm:px-3" role="tab" aria-selected={mode === m} aria-label={long} onClick={() => setMode(m)}>
+                  <Icon className="size-4" /> <span className="hidden md:inline">{long}</span>
+                  <span className="sr-only md:hidden">{short}</span>
+                </Button>
+              );
+            })}
           </div>
           <NotificationBell />
         </header>
-        <Body mode={mode} />
+        <Body mode={mode} setMode={setMode} />
       </div>
     </RequireAuth>
   );
 }
 
-function Body({ mode }: { mode: Mode }) {
+function Body({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
+  const [assistant, setAssistant] = useState(false);
   const brands = useBrands();
   const params = useSearchParams();
   const [pick, setPick] = useState<string | null>(params.get("brand"));
   // The open lead is shared by both interfaces.
   const [sel, setSel] = useState<string | null>(params.get("brand") ? params.get("lead") : null);
   // Each interface stays mounted once opened, so switching keeps its filters, scroll and unsaved cells.
-  const [sheetsOpened, setSheetsOpened] = useState(false);
+  const [opened, setOpened] = useState<Set<Mode>>(() => new Set());
   useEffect(() => {
-    if (mode === "sheets") setSheetsOpened(true);
+    setOpened((o) => (o.has(mode) ? o : new Set(o).add(mode)));
   }, [mode]);
 
   const shell = (children: React.ReactNode) => (
@@ -136,10 +155,37 @@ function Body({ mode }: { mode: Mode }) {
           <Leads key={brand.id} brandId={brand.id} brandName={brand.name} sel={sel} setSel={setSel} />
         </div>
       </main>
-      {sheetsOpened && (
+      {opened.has("sheets") && (
         <main className={cn("min-h-0 flex-1 overflow-hidden", mode !== "sheets" && "hidden")}>
           <SheetsView key={brand.id} brandId={brand.id} brandName={brand.name} brandPicker={picker(true)} selected={sel} onSelect={setSel} />
         </main>
+      )}
+      {opened.has("pipeline") && (
+        <main className={cn("min-h-0 flex-1 overflow-hidden", mode !== "pipeline" && "hidden")}>
+          <PipelineView key={brand.id} brandId={brand.id} brandPicker={picker(true)} selected={mode === "pipeline" ? sel : null} onSelect={setSel} />
+        </main>
+      )}
+      {mode === "analytics" && (
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <AnalyticsView key={brand.id} brandId={brand.id} brandName={brand.name} brandPicker={picker(true)} />
+        </main>
+      )}
+      {assistant ? (
+        <div className="fixed inset-x-2 bottom-2 z-40 sm:inset-x-auto sm:right-4 sm:w-[420px]">
+          <AssistantPanel
+            key={brand.id}
+            brandId={brand.id}
+            onClose={() => setAssistant(false)}
+            onOpenLead={(id) => {
+              setSel(id);
+              if (mode === "analytics") setMode("crm");
+            }}
+          />
+        </div>
+      ) : (
+        <Button className="fixed bottom-4 right-4 z-40 shadow-lg" size="sm" onClick={() => setAssistant(true)} aria-label="Ask the CRM assistant">
+          <Sparkles className="size-4" /> <span className="hidden sm:inline">Ask CRM</span>
+        </Button>
       )}
     </>
   );
@@ -148,6 +194,7 @@ function Body({ mode }: { mode: Mode }) {
 function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName: string; sel: string | null; setSel: (id: string | null) => void }) {
   const [f, setF] = useState(NO_FILTERS);
   const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
+  const [dialog, setDialog] = useState<"settings" | "duplicates" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const exporter = useExportLeads();
   const excel = useExportLeadsXlsx();
@@ -175,9 +222,20 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant={!f.due && !f.stage ? "default" : "outline"} onClick={() => setF(NO_FILTERS)}>All leads {data.counts.all}</Button>
+        <Button size="sm" variant={!f.due && !f.stage && !f.temperature ? "default" : "outline"} onClick={() => setF(NO_FILTERS)}>All leads {data.counts.all}</Button>
         {chip("Overdue", data.counts.overdue, "overdue", true)}
         {chip("Today", data.counts.today, "today")}
+        {data.categories.filter((c) => (data.counts.byTemperature[c.key] ?? 0) > 0 || f.temperature === c.key).map((c) => (
+          <button
+            key={c.key}
+            aria-pressed={f.temperature === c.key}
+            onClick={() => set({ temperature: f.temperature === c.key ? "" : c.key })}
+            className={cn("flex items-center gap-1 rounded-md border px-1.5 py-1 text-xs", f.temperature === c.key ? "border-primary ring-1 ring-primary" : "hover:bg-muted")}
+          >
+            <TemperatureChip categories={data.categories} value={c.key} />
+            <span className="tabular-nums">{data.counts.byTemperature[c.key] ?? 0}</span>
+          </button>
+        ))}
         <div className="ml-auto flex flex-wrap gap-2">
           <div className="flex overflow-hidden rounded-md border" role="group" aria-label="View">
             <Button size="sm" variant={view === "list" ? "default" : "ghost"} className="rounded-none" aria-pressed={view === "list"} onClick={() => setView("list")}>
@@ -188,6 +246,8 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
             </Button>
           </div>
           <Button size="sm" onClick={() => setPanel(panel === "add" ? null : "add")}><Plus className="size-4" /> Add lead</Button>
+          <Button size="sm" variant="outline" onClick={() => setDialog("duplicates")}><Copy className="size-4" /> Duplicates</Button>
+          <Button size="sm" variant="outline" onClick={() => setDialog("settings")}><Settings2 className="size-4" /> Settings</Button>
           {data.canManage && (
             <>
               <Button size="sm" variant="outline" onClick={() => setPanel(panel === "import" ? null : "import")}><Upload className="size-4" /> Import</Button>
@@ -209,6 +269,8 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
       </div>
 
       <SiteVisits brandId={brandId} />
+      {dialog === "settings" && <CrmSettingsDialog brandId={brandId} onClose={() => setDialog(null)} />}
+      {dialog === "duplicates" && <DuplicatesDialog brandId={brandId} onClose={() => setDialog(null)} onOpen={(id) => { setDialog(null); setSel(id); }} />}
 
       {panel === "add" && <AddLeadCard brandId={brandId} members={data.members} onClose={() => setPanel(null)} onAdded={(id) => { setPanel(null); setSel(id); }} />}
       {panel === "import" && <ImportLeadsCard brandId={brandId} onClose={() => setPanel(null)} />}
@@ -232,10 +294,16 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
                 <option value="none">Unassigned</option>
                 {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </Select>
+              {data.pipelines.length > 1 && (
+                <Select className="w-auto" value={f.pipelineId ?? ""} onChange={(e) => set({ pipelineId: e.target.value })} aria-label="Pipeline">
+                  <option value="">All pipelines</option>
+                  {data.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </Select>
+              )}
               <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads</span>
             </div>
             {data.items.length ? (
-              <LeadTable brandId={brandId} leads={data.items} columns={data.columns} members={data.members} canManage={data.canManage} selected={sel} onOpen={setSel} />
+              <LeadTable brandId={brandId} leads={data.items} columns={data.columns} members={data.members} canManage={data.canManage} selected={sel} onOpen={setSel} categories={data.categories} />
             ) : (
               <p className="p-4 text-sm text-muted-foreground">{data.counts.all ? "No leads match these filters." : "No leads yet."}</p>
             )}
@@ -276,7 +344,7 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
             </Select>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {data.items.map((l) => <Row key={l.id} lead={l} selected={sel === l.id} onSelect={() => setSel(l.id)} />)}
+            {data.items.map((l) => <Row key={l.id} lead={l} categories={data.categories} selected={sel === l.id} onSelect={() => setSel(l.id)} />)}
             {!data.items.length && (
               <p className="p-4 text-sm text-muted-foreground">
                 {data.counts.all ? "No leads match these filters." : "No leads yet. They appear when someone messages your WhatsApp number, or add and import them here."}
@@ -307,21 +375,14 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
   );
 }
 
-function Row({ lead, selected, onSelect }: { lead: CrmLeadDto; selected: boolean; onSelect: () => void }) {
+function Row({ lead, categories, selected, onSelect }: { lead: CrmLeadDto; categories: CrmCategory[]; selected: boolean; onSelect: () => void }) {
   const closed = lead.stage === "won" || lead.stage === "lost";
   const due = closed ? "none" : followUpDue(lead.followUpOn, localDay());
   return (
     <button onClick={onSelect} className={cn("flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left hover:bg-muted/50", selected && "bg-muted")}>
       <span className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{leadName(lead)}</span>
-        {lead.score != null && (
-          <span
-            title="Lead score: budget fit, timeline, own use, 3BHK, location"
-            className={cn("rounded-full px-1.5 text-[10px] font-semibold", lead.score >= 70 ? "bg-red-500/15 text-red-700 dark:text-red-300" : lead.score >= 40 ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground")}
-          >
-            {lead.score >= 70 ? "🔥 " : ""}{lead.score}
-          </span>
-        )}
+        <TemperatureChip categories={categories} value={lead.temperature} score={lead.score} manual={lead.temperatureManual || lead.scoreManual} />
         {due !== "none" && (
           <span className={cn("text-[11px] font-semibold", due === "overdue" ? "text-destructive" : due === "today" ? "text-lavd" : "text-muted-foreground")}>
             {due === "overdue" ? `Overdue ${dayLabel(lead.followUpOn!)}` : due === "today" ? "Today" : dayLabel(lead.followUpOn!)}

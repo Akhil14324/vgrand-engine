@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Prisma, prisma, type CrmLead } from "@catgpt/db";
 import { advanceStage } from "../whatsapp/logic.js";
 import { cleanFields, stageLabel } from "./logic.js";
+import { leadsCreated } from "./service.js";
+import { refreshQuietly } from "./intel.js";
 
 /**
  * Feeds the CRM from WhatsApp and Instagram. A lead is found by (brand, phone) or
@@ -35,7 +37,8 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
     if (contact.kind !== "lead") return;
     const source = contact.lastInboundAt ? "whatsapp" : "import";
     try {
-      await prisma.crmLead.create({
+      // The CRM works out its own score (crm-intel.ts) from the same chat, the brand's rules and the team's work.
+      const made = await prisma.crmLead.create({
         data: {
           brandId,
           phone: contact.waId,
@@ -44,7 +47,6 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
           stage: contact.stage,
           fields,
           sourceCode: contact.sourceCode,
-          score: contact.score,
           lastActivityAt: contact.lastMessageAt ?? new Date(),
           activities: {
             create: {
@@ -58,6 +60,7 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
           },
         },
       });
+      await leadsCreated(brandId, [made.id], userId);
       return;
     } catch (err) {
       if (!isDuplicate(err)) throw err;
@@ -77,7 +80,6 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
       fields: { ...cleanFields(lead.fields), ...fields },
       lastActivityAt: later(lead.lastActivityAt, contact.lastMessageAt),
       ...(lead.sourceCode ? {} : contact.sourceCode ? { sourceCode: contact.sourceCode } : {}),
-      ...(contact.score != null ? { score: contact.score } : {}),
       ...(stage !== lead.stage || restore
         ? {
             activities: {
@@ -91,6 +93,8 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
     },
   });
   await writeBackToWhatsapp(updated);
+  // New messages, stage or details: score, temperature and pipeline stage follow.
+  await refreshQuietly(brandId, [updated.id], { by: userId });
 }
 
 /** Copies a team member's CRM edit to the lead's WhatsApp chat(s) for the same brand. */
@@ -169,9 +173,10 @@ export async function syncLeadFromInstagram(eventId: string): Promise<boolean> {
   let lead = await prisma.crmLead.findUnique({ where });
   if (!lead) {
     try {
-      await prisma.crmLead.create({
+      const made = await prisma.crmLead.create({
         data: { brandId: route.brandId, igUserId: ev.fromId, igUsername: ev.fromUsername, source: "instagram", lastActivityAt: ev.occurredAt, activities: { create: activity } },
       });
+      await leadsCreated(route.brandId, [made.id], null);
       return true;
     } catch (err) {
       if (!isDuplicate(err)) throw err;
@@ -188,6 +193,7 @@ export async function syncLeadFromInstagram(eventId: string): Promise<boolean> {
       ...(seen ? {} : { activities: { create: activity } }),
     },
   });
+  if (!seen) await refreshQuietly(route.brandId, [lead.id]);
   return false;
 }
 
@@ -225,6 +231,7 @@ export async function backfillInstagramLeads(account: { id: string; externalAcco
   // A webhook may have created some of them meanwhile: write history only for ours.
   const made = await prisma.crmLead.findMany({ where: { id: { in: fresh.map((f) => f.id) } }, select: { id: true, igUserId: true } });
   await prisma.crmActivity.createMany({ data: made.flatMap((l) => people.get(l.igUserId!)!.map((ev) => ({ leadId: l.id, ...instagramActivity(ev) }))) });
+  await leadsCreated(brandId, made.map((l) => l.id), null);
   return made.length;
 }
 
