@@ -137,6 +137,22 @@ const envSchema = z.object({
   NOTIFY_ADMIN_TOKEN: opt(z.string().min(32)),
   /** Read and deleted notifications older than this many days are purged. */
   NOTIFICATION_RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
+  /** Marketing Agents: "1" turns the background engine off (the API still serves). */
+  AGENTS_DISABLED: bool,
+  /** Model for "strong"-tier agents (strategy, copy, growth). Defaults to CAMPAIGN_MODEL. Light tier uses CHAT_MODEL. */
+  AGENT_STRONG_MODEL: opt(z.string().min(1)),
+  /** List prices (USD per 1M tokens) used to ESTIMATE agent cost. Set to your provider's real prices. */
+  AGENT_LIGHT_PRICE_IN: z.coerce.number().min(0).default(0.15),
+  AGENT_LIGHT_PRICE_OUT: z.coerce.number().min(0).default(0.6),
+  AGENT_STRONG_PRICE_IN: z.coerce.number().min(0).default(2.5),
+  AGENT_STRONG_PRICE_OUT: z.coerce.number().min(0).default(10),
+  /** How often the agent engine looks for runnable tasks (ms) and how many run at once per process. */
+  /** "1" turns semantic (embedding) memory search off; keyword matching still works. Embeddings reuse OPENAI_API_KEY and EMBEDDING_MODEL. */
+  AGENT_MEMORY_EMBEDDINGS_DISABLED: bool,
+  /** List price (USD per 1M tokens) of the embedding model, to ESTIMATE memory cost. */
+  AGENT_EMBED_PRICE_IN: z.coerce.number().min(0).default(0.02),
+  AGENT_TICK_MS: z.coerce.number().int().min(1000).default(5000),
+  AGENT_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(4),
   META_APP_ID: opt(z.string().min(1)),
   META_APP_SECRET: opt(z.string().min(1)),
   /** Facebook Login for Business configuration ID. When set, login uses config_id instead of scope. */
