@@ -26,7 +26,7 @@ const MIME: Record<string, string> = {
 };
 
 /** Streams a file with Range support (seekable previews). */
-async function sendFile(req: FastifyRequest, reply: FastifyReply, file: string, downloadName?: string) {
+export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: string, downloadName?: string) {
   const { size } = await stat(file).catch(() => ({ size: -1 }));
   if (size < 0) return reply.code(404).send({ statusCode: 404, error: "Not Found", message: "File missing on disk" });
   const ext = file.slice(file.lastIndexOf(".")).toLowerCase();

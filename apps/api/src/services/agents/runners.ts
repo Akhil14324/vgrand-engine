@@ -6,6 +6,7 @@
  * what happens next: delegation, approval, waiting, retry.
  */
 import { prisma } from "@catgpt/db";
+import { youtubeFromAgentReels } from "../youtube/agent-bridge.js";
 import {
   AGENT_LIMITS,
   allocateBudget,
@@ -527,7 +528,22 @@ async function socialsync(ctx: RunCtx): Promise<RunResult> {
   for (const k of ["canvas", "carousel"]) for (const it of arr(ctx.upstream[k]?.items)) if (it.status === "completed" && it.type === "generation") media.set(Number(it.postIndex), it);
   const plan: Rec[] = [];
   const skipped: Rec[] = [];
+  // Finished reels go to a connected YouTube channel of this business (once: the approval re-run reuses the result).
+  const youtube: Rec = ctx.approved && ctx.state.pending?.payload?.youtube
+    ? ctx.state.pending.payload.youtube
+    : await youtubeFromAgentReels({
+        userId: ctx.userId,
+        brandId: ctx.brandId,
+        campaignId: ctx.campaign?.id ?? null,
+        taskId: ctx.task.id,
+        posts,
+        reels: arr(ctx.upstream.motion?.items).filter((it: Rec) => it.status === "completed" && it.type === "reel").map((it: Rec) => ({ postIndex: Number(it.postIndex), id: str(it.id) })),
+        slots,
+      });
+  const onYoutube = new Set<number>(arr(youtube.handledPostIndexes).map(Number));
+  skipped.push(...arr(youtube.skipped));
   for (const p of posts) {
+    if (onYoutube.has(Number(p.index))) continue;
     const slot = slots.find((s: Rec) => s.index === p.index);
     const channel = str(p.channel, str(slot?.channel, "instagram")).toLowerCase();
     const acct = accounts.find((a) => a.platform === channel);
@@ -538,12 +554,18 @@ async function socialsync(ctx: RunCtx): Promise<RunResult> {
     else if (!when || when.getTime() < Date.now() + 5 * 60_000) skipped.push({ index: p.index, reason: "Scheduled time has already passed" });
     else plan.push({ index: p.index, accountId: acct.id, platform: acct.platform, handle: acct.handle, generationId: m.id, scheduledFor: when.toISOString(), caption: str(p.caption), hashtags: arr(p.hashtags).map(String).slice(0, 30) });
   }
+  const ytCreated = arr(youtube.created);
+  const ytNote = ytCreated.length
+    ? ` YouTube: ${ytCreated.map((y: Rec) => `"${str(y.title)}" ${str(y.status).replace("_", " ")}${y.publishAt ? ` for ${str(y.publishAt).slice(0, 16).replace("T", " ")} UTC` : ""}`).join("; ")}.`
+    : "";
   if (plan.length === 0) {
-    const summary = `Nothing could be scheduled: ${skipped.length ? skipped.map((s) => `post ${s.index}: ${s.reason}`).slice(0, 4).join("; ") : "no approved posts"}.`;
-    return { kind: "done", output: { summary, scheduled: [], skipped, connectedAccounts: accounts.length }, summary };
+    const summary = ytCreated.length
+      ? `Handed ${ytCreated.length} video(s) to YouTube publishing.${ytNote}`
+      : `Nothing could be scheduled: ${skipped.length ? skipped.map((s) => `post ${s.index}: ${s.reason}`).slice(0, 4).join("; ") : "no approved posts"}.`;
+    return { kind: "done", output: { summary, scheduled: [], youtube: ytCreated, skipped, connectedAccounts: accounts.length }, summary };
   }
   if (!ctx.approved) {
-    return { kind: "approval", action: "publish", summary: `Schedule ${plan.length} post(s) on ${[...new Set(plan.map((p) => p.handle))].join(", ")} (first: ${plan[0]!.scheduledFor.slice(0, 16).replace("T", " ")} UTC).`, payload: { plan, skipped }, estimatedCostUsd: 0 };
+    return { kind: "approval", action: "publish", summary: `Schedule ${plan.length} post(s) on ${[...new Set(plan.map((p) => p.handle))].join(", ")} (first: ${plan[0]!.scheduledFor.slice(0, 16).replace("T", " ")} UTC).${ytNote}`, payload: { plan, skipped, youtube }, estimatedCostUsd: 0 };
   }
   const approvedPlan = arr(ctx.state.pending?.payload?.plan);
   const scheduled: Rec[] = [];
@@ -557,8 +579,8 @@ async function socialsync(ctx: RunCtx): Promise<RunResult> {
     }
   }
   if (scheduled.length === 0) throw new Error(failed[0]?.error ?? "Could not schedule any post");
-  const summary = `Scheduled ${scheduled.length} post(s)${failed.length ? `, ${failed.length} rejected by the publisher` : ""}.`;
-  return { kind: "done", output: { summary, scheduled, failed, skipped }, summary, memory: [{ kind: "campaign", key: `posts-${ctx.campaign?.id.slice(0, 8) ?? "adhoc"}`, title: "Scheduled posts", content: JSON.stringify(scheduled) }] };
+  const summary = `Scheduled ${scheduled.length} post(s)${failed.length ? `, ${failed.length} rejected by the publisher` : ""}.${ytNote}`;
+  return { kind: "done", output: { summary, scheduled, youtube: ytCreated, failed, skipped }, summary, memory: [{ kind: "campaign", key: `posts-${ctx.campaign?.id.slice(0, 8) ?? "adhoc"}`, title: "Scheduled posts", content: JSON.stringify(scheduled) }] };
 }
 
 async function engage(ctx: RunCtx): Promise<RunResult> {
@@ -582,13 +604,16 @@ async function insight(ctx: RunCtx): Promise<RunResult> {
   const since = cid ? (await prisma.agentCampaign.findUnique({ where: { id: cid }, select: { createdAt: true } }))?.createdAt ?? new Date(Date.now() - 30 * 86_400_000) : new Date(Date.now() - 30 * 86_400_000);
   const results = await measuredResults(ctx.brandId, since, ids, ctx.userId);
   const leadsPerPost = by("posted") ? Math.round((results.leads.total / by("posted")) * 100) / 100 : null;
+  const youtube = cid
+    ? await prisma.youtubeUpload.findMany({ where: { agentCampaignId: cid }, select: { title: true, status: true, views: true, likes: true, comments: true, statsAt: true, youtubeUrl: true, publishedAt: true } })
+    : [];
   const r = await generic(
     ctx,
     "You are Insight AI. Explain ONLY the supplied measured numbers: publishing stats, Instagram insights (campaign posts vs the account's median) and CRM leads. Compare the campaign's posts with the median where both exist. Every item in \"gaps\" is unknown - say so and never estimate it. Recommend what to measure or change next.",
     `"findings" (string[]), "vsBaseline" (string[]: one line per metric comparing campaign posts with the median, only where both are supplied), "whatToMeasure" (string[])${followUpOf ? `, "learnings" (string[]: what the next campaign should repeat or change, each grounded in a supplied number)` : ""}`,
     {
-      extra: `Verified publishing statistics: ${JSON.stringify(stats)}\nPost list: ${JSON.stringify(posts.map((p) => ({ platform: p.account.platform, status: p.status, url: p.remoteUrl, error: p.error })))}\nMeasured results since ${results.since.slice(0, 10)}: ${JSON.stringify({ instagram: results.instagram, leads: results.leads, leadsPerPublishedPost: leadsPerPost })}\nGaps (not measured): ${JSON.stringify(results.gaps)}`,
-      post: (o) => ({ ...o, stats, results, leadsPerPublishedPost: leadsPerPost }),
+      extra: `Verified publishing statistics: ${JSON.stringify(stats)}\nPost list: ${JSON.stringify(posts.map((p) => ({ platform: p.account.platform, status: p.status, url: p.remoteUrl, error: p.error })))}\nMeasured results since ${results.since.slice(0, 10)}: ${JSON.stringify({ instagram: results.instagram, leads: results.leads, leadsPerPublishedPost: leadsPerPost })}\nGaps (not measured): ${JSON.stringify(results.gaps)}${youtube.length ? `\nYouTube videos of this campaign (status and counts reported by the YouTube Data API; null = not measured yet): ${JSON.stringify(youtube)}` : ""}`,
+      post: (o) => ({ ...o, stats, results, youtube, leadsPerPublishedPost: leadsPerPost }),
       memoryKind: "performance",
     },
   );

@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { AgentsTab, CampaignsTab } from "@/components/agents/agents-view";
 import { ActivityPanel, ApprovalCard, ApprovalsPanel, SettingsPanel } from "@/components/agents/agents-panels";
 import { MemoryManager } from "@/components/agents/memory-manager";
+import { ContentCalendar } from "@/components/youtube/content-calendar";
 import { AgentChat } from "./agent-chat";
 import { AgentAvatar, AgentChips, AgentRail } from "./agent-roster";
 import { MemoryPanel } from "./memory-panel";
@@ -147,6 +148,7 @@ function Module() {
               <TabsTrigger value="agents">Agents</TabsTrigger>
               <TabsTrigger value="chat">Chat</TabsTrigger>
               <TabsTrigger value="campaigns">Campaigns</TabsTrigger>
+              <TabsTrigger value="calendar">Content Calendar</TabsTrigger>
               <TabsTrigger value="approvals">Approvals{pending > 0 ? ` (${pending})` : ""}</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
               <TabsTrigger value="memory">Memory{data && data.pendingMemory > 0 ? ` (${data.pendingMemory})` : ""}</TabsTrigger>
@@ -202,6 +204,7 @@ function TeamTabs({ tab, data, brandId, campaignId, chat, go, openChat }: {
       )}
       {tab === "agents" && <AgentsTab data={data} brandId={brandId} onOpenCampaign={(id) => go({ tab: "campaigns", campaign: id })} advisors={<Advisors chat={chat} onOpen={openChat} />} />}
       {tab === "campaigns" && <CampaignsTab data={data} brandId={brandId} selected={campaignId} onSelect={(id) => go({ tab: "campaigns", campaign: id })} />}
+      {tab === "calendar" && <ContentCalendar />}
       {tab === "approvals" && <ApprovalsPanel data={data} brandId={brandId} />}
       {tab === "activity" && <ActivityPanel brandId={brandId} agents={data.agents} />}
       {tab === "memory" && <MemoryManager brandId={brandId} canManage={data.settings.canManage} campaigns={data.campaigns} />}
