@@ -37,6 +37,8 @@ import type {
   HolidayDto,
   SocialAccountDto,
   SocialCalendarItemDto,
+  PostingWeekDto,
+  SavePostingTrackerRequest,
   SocialPlatformsDto,
   SocialPostContent,
   SocialPostDto,
@@ -1105,6 +1107,26 @@ export function useSocialCalendar(from: Date, to: Date) {
       ),
     select: (d) => d.items,
     refetchInterval: 30_000,
+  });
+}
+
+export function usePostingWeek(accountId: string | null, from: string) {
+  return useQuery({
+    queryKey: ["social", "posting", accountId, from],
+    // Keep the last week on screen while the next one loads.
+    placeholderData: (previous) => previous,
+    queryFn: () =>
+      apiFetch<PostingWeekDto>(`/social/posting-tracker?from=${from}${accountId ? `&accountId=${accountId}` : ""}`),
+    refetchInterval: 120_000,
+  });
+}
+
+export function useSavePostingTracker() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SavePostingTrackerRequest) =>
+      apiFetch("/social/posting-tracker", { method: "PUT", json: body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["social", "posting"] }),
   });
 }
 

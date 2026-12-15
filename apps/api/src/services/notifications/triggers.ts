@@ -160,6 +160,28 @@ export const notifySocialPostSettled = safe("social-post", async (postId: string
   });
 });
 
+/* ---------------------------- daily posting tracker ------------------------ */
+
+type PostingEvent = { accountKey: string; handle: string; date: string };
+
+const postingNotice = (kind: "nudge" | "missed") =>
+  safe(`posting-${kind}`, async (userId: string, e: PostingEvent) => {
+    const day = new Date(`${e.date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+    await notify({
+      userId,
+      category: "followups",
+      type: `posting.${kind}`,
+      title: kind === "nudge" ? `Today's post isn't up yet: @${e.handle}` : `Post missed: @${e.handle}`,
+      body: kind === "nudge" ? "Nothing has been posted on Instagram today. Post before the day ends." : `Nothing was posted on ${day}.`,
+      module: "social",
+      url: "/calendar",
+      dedupeKey: `posting-${kind}:${e.accountKey}:${e.date}`,
+    });
+  });
+
+export const notifyPostingNudge = postingNotice("nudge");
+export const notifyPostingMissed = postingNotice("missed");
+
 export const notifySocialReauth = safe("social-reauth", async (accountId: string) => {
   const a = await prisma.socialAccount.findUnique({ where: { id: accountId } });
   if (!a || a.status !== "reauth_required") return;

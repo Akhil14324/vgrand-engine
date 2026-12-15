@@ -3,9 +3,12 @@ import { z } from "zod";
 import {
   calendarDayPostSchema,
   calendarFillSchema,
+  postingWeekQuerySchema,
+  savePostingTrackerSchema,
   type CalendarDayPostDto,
   type CalendarPlanItemDto,
   type HolidayDto,
+  type PostingWeekDto,
 } from "@catgpt/types";
 import { badRequest, parseBody } from "../lib/errors.js";
 import {
@@ -16,6 +19,7 @@ import {
   approveGenerationForCalendar,
   regenerateCampaignPost,
 } from "../services/social-calendar.js";
+import { getPostingWeek, savePostingTracker } from "../services/posting-tracker.js";
 
 const rangeQuery = z.object({ from: z.string().datetime(), to: z.string().datetime() });
 const ymdRange = z.object({
@@ -32,6 +36,15 @@ export async function socialCalendarRoutes(app: FastifyInstance) {
       throw badRequest("Invalid date range");
     }
     return { items: await listHolidays(q.from, q.to) };
+  });
+
+  /** Daily posting tracker: one week of what actually went out on Instagram. */
+  app.get("/social/posting-tracker", async (req): Promise<PostingWeekDto> => {
+    return getPostingWeek(req.userId, parseBody(postingWeekQuerySchema, req.query));
+  });
+
+  app.put("/social/posting-tracker", async (req) => {
+    return savePostingTracker(req.userId, parseBody(savePostingTrackerSchema, req.body));
   });
 
   app.get("/social/calendar-plan", async (req): Promise<{ items: CalendarPlanItemDto[] }> => {
