@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Columns3, Maximize2, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, Columns3, Maximize2, Plus } from "lucide-react";
 import {
-  CRM_BASE_COLUMNS, CRM_FIELDS, CRM_MAX_COLUMN_WIDTH, CRM_MAX_CUSTOM_COLUMNS, CRM_MIN_COLUMN_WIDTH, CRM_STAGES,
-  customValue, followUpDue, isCustomColumn,
+  CRM_BASE_COLUMNS, CRM_FIELDS, CRM_MANUAL_SOURCES, CRM_MAX_COLUMN_WIDTH, CRM_MAX_CUSTOM_COLUMNS, CRM_MIN_COLUMN_WIDTH, CRM_STAGES,
+  customValue, followUpDue, isCustomColumn, storedInCustom,
   type CrmColumn, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto,
 } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toaster";
-import { localDay, useSaveCell, useSaveSheet } from "@/lib/crm-hooks";
+import { localDay, useCreateLead, useSaveCell, useSaveSheet } from "@/lib/crm-hooks";
 import { cn } from "@/lib/utils";
 import { ColumnDialog } from "./column-dialog";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
@@ -28,7 +28,6 @@ const STAGE_ORDER = Object.fromEntries(CRM_STAGES.map((s, i) => [s, i]));
 const READ_ONLY = new Set(["source", "score", "added", "active"]);
 const isField = (key: string): key is (typeof CRM_FIELDS)[number] => (CRM_FIELDS as readonly string[]).includes(key);
 const editable = (c: CrmColumn) => !READ_ONLY.has(c.key);
-const letter = (i: number): string => (i < 26 ? "" : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 /** What the cell's editor starts with. */
@@ -109,9 +108,11 @@ interface Props {
   canManage: boolean;
   selected: string | null;
   onOpen: (id: string) => void;
+  /** Search and filters, shown in one row with the Columns button. */
+  toolbar: React.ReactNode;
 }
 
-export function LeadTable({ brandId, leads, columns, members, canManage, selected, onOpen }: Props) {
+export function LeadTable({ brandId, leads, columns, members, canManage, selected, onOpen, toolbar }: Props) {
   const saveCell = useSaveCell(brandId);
   const saveSheet = useSaveSheet(brandId);
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
@@ -141,8 +142,6 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
 
   const rowIndex = cell ? rows.findIndex((l) => l.id === cell.id) : -1;
   const colIndex = cell ? shown.findIndex((c) => c.key === cell.key) : -1;
-  const activeLead = rows[rowIndex];
-  const activeCol = shown[colIndex];
 
   // Keyboard focus follows the selected cell after a move or an edit.
   useEffect(() => {
@@ -301,21 +300,8 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
 
   return (
     <div>
-      {/* Like Excel's name box and formula bar. */}
-      <div className="flex items-center gap-2 border-b px-2 py-1 text-xs">
-        <span className="w-12 shrink-0 rounded border bg-muted px-1.5 py-1 text-center font-mono font-semibold">
-          {activeLead && activeCol ? `${letter(colIndex)}${rowIndex + 1}` : "–"}
-        </span>
-        <span className="min-w-0 flex-1 truncate">
-          {activeLead && activeCol ? (
-            <>
-              <span className="font-semibold">{activeCol.label}:</span> {textValue(activeLead, activeCol) || <span className="text-muted-foreground">empty</span>}
-              {!editable(activeCol) && <span className="text-muted-foreground"> (filled automatically)</span>}
-            </>
-          ) : (
-            <span className="text-muted-foreground">Click a cell. Arrows and Tab move, type or F2 to change, Enter goes down, Ctrl+Enter opens the lead.</span>
-          )}
-        </span>
+      <div className="flex flex-wrap items-center gap-2 border-b p-2">
+        {toolbar}
         <Popover>
           <PopoverTrigger asChild>
             <Button size="sm" variant="outline"><Columns3 className="size-4" /> Columns</Button>
@@ -440,6 +426,7 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
             </tr>
           </thead>
           <tbody>
+            <NewLeadRow brandId={brandId} columns={shown} members={members} canManage={canManage} />
             {rows.map((l, r) => (
               <tr key={l.id} aria-selected={selected === l.id} className="group">
                 <th scope="row" className={cn("sticky left-0 z-10 border-b border-r bg-muted p-0 text-xs font-normal text-muted-foreground", (rowIndex === r || selected === l.id) && `${HIGHLIGHT} text-foreground`)}>
@@ -512,6 +499,108 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
         />
       )}
     </div>
+  );
+}
+
+/** The empty row at the top: type a lead in like a row in Excel and press Enter. */
+function NewLeadRow({ brandId, columns, members, canManage }: { brandId: string; columns: CrmColumn[]; members: CrmMemberDto[]; canManage: boolean }) {
+  const create = useCreateLead();
+  const saveCell = useSaveCell(brandId);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const busy = useRef(false);
+  const row = useRef<HTMLTableRowElement>(null);
+  const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+
+  const submit = () => {
+    if (busy.current) return;
+    const v = (key: string) => (draft[key] ?? "").trim();
+    if (!v("name") && !v("phone")) return void toast.error("Type a name or a phone number first");
+    const fields: Record<string, string> = {};
+    const custom: Record<string, string> = {};
+    for (const col of columns) {
+      if (!v(col.key)) continue;
+      if (isField(col.key)) fields[col.key] = v(col.key);
+      else if (storedInCustom(col.key)) {
+        const value = customValue(col, v(col.key));
+        if (value === null) return void toast.error(`"${col.label}" needs ${col.type === "number" ? "a number" : col.type === "date" ? "a date" : "one of its choices"}`);
+        custom[col.key] = value;
+      }
+    }
+    busy.current = true;
+    create.mutate(
+      {
+        brandId,
+        name: v("name"),
+        phone: v("phone"),
+        source: CRM_MANUAL_SOURCES.find((s) => s === v("source")) ?? "call",
+        stage: CRM_STAGES.find((s) => s === v("stage")) ?? "new",
+        ownerId: v("owner") || null,
+        followUpOn: v("followUp") || null,
+        fields,
+      },
+      {
+        onSuccess: ({ id }) => {
+          if (Object.keys(custom).length) saveCell.mutate({ id, patch: { custom } }, { onError: (e) => toast.error(errText(e, "The lead was added, but some cells were not saved")) });
+          setDraft({});
+          toast.success("Lead added");
+          row.current?.querySelector<HTMLElement>("input")?.focus();
+        },
+        onError: (e) => toast.error(errText(e, "Could not add the lead")),
+        onSettled: () => { busy.current = false; },
+      },
+    );
+  };
+
+  const cls = "h-8 w-full min-w-0 bg-transparent px-2 font-normal outline-none placeholder:text-muted-foreground focus:shadow-[inset_0_0_0_2px_hsl(var(--primary))]";
+  const editor = (c: CrmColumn) => {
+    const common = { value: draft[c.key] ?? "", "aria-label": `New lead: ${c.label}`, className: cls };
+    const options =
+      c.key === "source" ? CRM_MANUAL_SOURCES.map((s) => [s, SOURCE_LABEL[s]])
+      : c.key === "stage" ? CRM_STAGES.map((s) => [s, STAGE_LABEL[s]])
+      : c.key === "owner" ? [["", "Unassigned"], ...members.map((m) => [m.id, m.name])]
+      : c.type === "select" ? [["", "—"], ...c.options.map((o) => [o, o])]
+      : null;
+    if (options) {
+      return (
+        <select {...common} onChange={(e) => set(c.key, e.target.value)}>
+          {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      );
+    }
+    if (!editable(c)) return null;
+    return (
+      <input
+        {...common}
+        type={c.type === "date" ? "date" : "text"}
+        inputMode={c.key === "phone" ? "tel" : c.type === "number" ? "decimal" : undefined}
+        placeholder={c.key === "name" ? "Add a lead…" : c.key === "phone" ? "Phone" : ""}
+        maxLength={c.key === "phone" ? 30 : c.key === "name" ? 120 : 200}
+        onChange={(e) => set(c.key, e.target.value)}
+      />
+    );
+  };
+
+  return (
+    <tr
+      ref={row}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || (e.target as HTMLElement).tagName === "BUTTON") return;
+        if (e.key === "Enter") { e.preventDefault(); submit(); }
+        else if (e.key === "Escape") setDraft({});
+      }}
+    >
+      <th scope="row" className="sticky left-0 z-10 border-b border-r bg-muted p-0">
+        <button type="button" aria-label="Save the new lead" title="Save the new lead (Enter)" onClick={submit} className="grid h-8 w-full place-items-center">
+          {draft.name || draft.phone ? <Check className="size-4" /> : <Plus className="size-4" />}
+        </button>
+      </th>
+      {columns.map((c, i) => (
+        <td key={c.key} style={i === 0 ? { left: ROW_HEAD } : undefined} className={cn("h-8 border-b border-r bg-background p-0", i === 0 && "sticky z-10")}>
+          {editor(c)}
+        </td>
+      ))}
+      {canManage && <td className="border-b border-r" />}
+    </tr>
   );
 }
 
