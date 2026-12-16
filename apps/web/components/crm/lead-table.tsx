@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Columns3, Maximize2, Plus } from "lucide-react";
 import {
   CRM_BASE_COLUMNS, CRM_FIELDS, CRM_MAX_COLUMN_WIDTH, CRM_MAX_CUSTOM_COLUMNS, CRM_MIN_COLUMN_WIDTH, CRM_STAGES,
-  customValue, followUpDue, isCustomColumn,
+  customValue, followUpDue, isCustomColumn, timeLabel,
   type CrmColumn, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto,
 } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,7 @@ function textValue(l: CrmLeadDto, c: CrmColumn): string {
     case "stage": return STAGE_LABEL[l.stage];
     case "score": return l.score == null ? "" : String(l.score);
     case "owner": return l.ownerName ?? "";
-    case "followUp": return l.followUpOn ? dayLabel(l.followUpOn) : "";
+    case "followUp": return l.followUpOn ? `${dayLabel(l.followUpOn)}${l.followUpTime ? ` ${timeLabel(l.followUpTime)}` : ""}` : "";
     case "added": return dayLabel(l.createdAt.slice(0, 10));
     case "active": return time(l.lastActivityAt);
   }
@@ -527,7 +527,7 @@ function cellContent(l: CrmLeadDto, c: CrmColumn): React.ReactNode {
   if (c.key === "owner" && !text) return <span className="text-muted-foreground">Unassigned</span>;
   if (c.key === "followUp" && l.followUpOn) {
     const due = l.stage === "won" || l.stage === "lost" ? "none" : followUpDue(l.followUpOn, localDay());
-    return <span className={cn(due === "overdue" && "font-semibold text-destructive", due === "today" && "font-semibold text-lavd")}>{due === "today" ? "Today" : text}</span>;
+    return <span className={cn(due === "overdue" && "font-semibold text-destructive", due === "today" && "font-semibold text-lavd")}>{due === "today" ? `Today${l.followUpTime ? ` ${timeLabel(l.followUpTime)}` : ""}` : text}</span>;
   }
   return text;
 }

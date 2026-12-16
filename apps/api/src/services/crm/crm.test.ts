@@ -160,7 +160,7 @@ describe("Instagram capture", () => {
 });
 
 describe("access, edits and import", () => {
-  const add = (userId = "owner") => createLead(userId, { brandId: "b1", name: "Kumar", phone: "9812345678", source: "walk_in", stage: "new", ownerId: null, followUpOn: null, fields: {}, note: "" });
+  const add = (userId = "owner") => createLead(userId, { brandId: "b1", name: "Kumar", phone: "9812345678", source: "walk_in", stage: "new", ownerId: null, followUpOn: null, followUpTime: null, fields: {}, note: "" });
 
   it("hides a brand from people without access", async () => {
     await expect(add("stranger")).rejects.toMatchObject({ statusCode: 404 });
@@ -195,7 +195,7 @@ describe("access, edits and import", () => {
   });
   it("takes chat progress when a lead is given a number that already chats", async () => {
     Object.assign(db.t.whatsappContact![0], { stage: "site_visit", fields: { budget: "80", bhk: "2" } });
-    const { id } = await createLead("owner", { brandId: "b1", name: "Typed", phone: "", source: "call", stage: "new", ownerId: null, followUpOn: null, fields: { bhk: "3" }, note: "" });
+    const { id } = await createLead("owner", { brandId: "b1", name: "Typed", phone: "", source: "call", stage: "new", ownerId: null, followUpOn: null, followUpTime: null, fields: { bhk: "3" }, note: "" });
     await updateLead("owner", id, { phone: "9876543210" });
     expect(leads()[0]).toMatchObject({ stage: "site_visit", fields: { budget: "80", bhk: "3" } });
     expect(db.t.whatsappContact![0]).toMatchObject({ stage: "site_visit", fields: { budget: "80", bhk: "3" } });

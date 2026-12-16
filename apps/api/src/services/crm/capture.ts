@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, prisma, type CrmLead } from "@catgpt/db";
 import { advanceStage } from "../whatsapp/logic.js";
+import { alertNewLead } from "./alerts.js";
 import { cleanFields, stageLabel } from "./logic.js";
 
 /**
@@ -35,7 +36,7 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
     if (contact.kind !== "lead") return;
     const source = contact.lastInboundAt ? "whatsapp" : "import";
     try {
-      await prisma.crmLead.create({
+      const created = await prisma.crmLead.create({
         data: {
           brandId,
           phone: contact.waId,
@@ -58,6 +59,8 @@ export async function syncLeadFromWhatsapp(contactId: string, mode: "auto" | "ma
           },
         },
       });
+      // WhatsApp leads already alert the brokers; this covers the chosen team members.
+      if (source === "whatsapp") void alertNewLead(created.id, { skipWhatsapp: true });
       return;
     } catch (err) {
       if (!isDuplicate(err)) throw err;
@@ -149,7 +152,8 @@ function instagramActivity(ev: { kind: string; text: string | null; occurredAt: 
 export async function syncLeadFromInstagram(eventId: string): Promise<boolean> {
   const ev = await prisma.igAutomationEvent.findUnique({ where: { id: eventId }, include: { account: { select: { externalAccountId: true, crmRoute: true } } } });
   const route = ev?.account.crmRoute;
-  if (!ev || !route || !ev.ruleId || !ev.fromId || ev.fromId === ev.account.externalAccountId) return false;
+  // A keyword match is the default; "capture all" accepts every comment or DM from someone else.
+  if (!ev || !route || !(ev.ruleId || (route.captureAll && (ev.kind === "comment" || ev.kind === "message"))) || !ev.fromId || ev.fromId === ev.account.externalAccountId) return false;
 
   const where = { brandId_igUserId: { brandId: route.brandId, igUserId: ev.fromId } };
   const activity = instagramActivity(ev);
@@ -157,9 +161,10 @@ export async function syncLeadFromInstagram(eventId: string): Promise<boolean> {
   let lead = await prisma.crmLead.findUnique({ where });
   if (!lead) {
     try {
-      await prisma.crmLead.create({
-        data: { brandId: route.brandId, igUserId: ev.fromId, igUsername: ev.fromUsername, source: "instagram", lastActivityAt: ev.occurredAt, activities: { create: activity } },
+      const created = await prisma.crmLead.create({
+        data: { brandId: route.brandId, igUserId: ev.fromId, igUsername: ev.fromUsername, source: "instagram", sourceMediaId: ev.mediaId, lastActivityAt: ev.occurredAt, activities: { create: activity } },
       });
+      void alertNewLead(created.id);
       return true;
     } catch (err) {
       if (!isDuplicate(err)) throw err;
@@ -172,6 +177,7 @@ export async function syncLeadFromInstagram(eventId: string): Promise<boolean> {
     where: { id: lead.id },
     data: {
       igUsername: lead.igUsername || ev.fromUsername,
+      ...(lead.sourceMediaId || !ev.mediaId ? {} : { sourceMediaId: ev.mediaId }),
       lastActivityAt: later(lead.lastActivityAt, ev.occurredAt),
       ...(seen ? {} : { activities: { create: activity } }),
     },
@@ -188,7 +194,7 @@ export async function backfillInstagramLeads(account: { id: string; externalAcco
     where: { accountId: account.id, ruleId: { not: null }, fromId: { not: null } },
     orderBy: { occurredAt: "desc" },
     take: 2000,
-    select: { kind: true, fromId: true, fromUsername: true, text: true, occurredAt: true },
+    select: { kind: true, fromId: true, fromUsername: true, text: true, occurredAt: true, mediaId: true },
   });
   const people = new Map<string, typeof events>();
   for (const ev of events) {
@@ -206,6 +212,7 @@ export async function backfillInstagramLeads(account: { id: string; externalAcco
     igUserId,
     igUsername: list.find((e) => e.fromUsername)?.fromUsername ?? null,
     source: "instagram",
+    sourceMediaId: list.find((e) => e.mediaId)?.mediaId ?? null,
     lastActivityAt: list[0]!.occurredAt, // newest first
   }));
   if (!fresh.length) return 0;

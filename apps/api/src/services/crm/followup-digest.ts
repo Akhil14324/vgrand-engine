@@ -31,7 +31,7 @@ async function runAll(): Promise<JobResult> {
         take: 100,
       });
       if (!leads.length) continue;
-      const items = leads.map((l) => ({ name: l.name, phone: l.phone, igUsername: l.igUsername, followUpOn: l.followUpOn!.toISOString().slice(0, 10) }));
+      const items = leads.map((l) => ({ name: l.name, phone: l.phone, igUsername: l.igUsername, followUpOn: l.followUpOn!.toISOString().slice(0, 10), followUpTime: l.followUpTime }));
       const text = followUpDigestText(number.brand.name, today, items);
       const detail = items.slice(0, 5).map((l) => l.name || l.phone || l.igUsername || "Lead").join(", ");
       const sent = await sendStaffMessage(number, number.ownerPhone!, text, [number.brand.name, `${items.length} follow-ups due`, detail], "owner").catch(() => false);

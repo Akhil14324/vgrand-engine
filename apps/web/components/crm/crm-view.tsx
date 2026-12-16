@@ -4,8 +4,8 @@ import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Download, FileSpreadsheet, Instagram, LayoutList, Plus, Table2, Upload } from "lucide-react";
-import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmLeadDto } from "@catgpt/types";
+import { ArrowLeft, BarChart3, Bell, Download, FileSpreadsheet, Instagram, LayoutList, Plus, Table2, Upload } from "lucide-react";
+import { CRM_SOURCES, CRM_STAGES, followUpDue, timeLabel, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -18,7 +18,7 @@ import { useBrands } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { LeadDetail } from "./lead-detail";
 import { LeadTable } from "./lead-table";
-import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
+import { AddLeadCard, AlertsCard, ImportLeadsCard, InstagramCard, ReelsCard } from "./lead-forms";
 import { SiteVisits } from "./site-visits";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
@@ -83,7 +83,7 @@ function Body() {
 function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName: string; initialLead: string | null }) {
   const [f, setF] = useState(NO_FILTERS);
   const [sel, setSel] = useState<string | null>(initialLead);
-  const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
+  const [panel, setPanel] = useState<"add" | "import" | "instagram" | "alerts" | "reels" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const exporter = useExportLeads();
   const excel = useExportLeadsXlsx();
@@ -139,6 +139,8 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
                 <Download className="size-4" /> CSV
               </Button>
               <Button size="sm" variant="outline" onClick={() => setPanel(panel === "instagram" ? null : "instagram")}><Instagram className="size-4" /> Instagram</Button>
+              <Button size="sm" variant="outline" onClick={() => setPanel(panel === "alerts" ? null : "alerts")}><Bell className="size-4" /> New-lead alerts</Button>
+              <Button size="sm" variant="outline" onClick={() => setPanel(panel === "reels" ? null : "reels")}><BarChart3 className="size-4" /> Leads by reel</Button>
             </>
           )}
         </div>
@@ -148,6 +150,8 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
 
       {panel === "add" && <AddLeadCard brandId={brandId} members={data.members} onClose={() => setPanel(null)} onAdded={(id) => { setPanel(null); setSel(id); }} />}
       {panel === "import" && <ImportLeadsCard brandId={brandId} onClose={() => setPanel(null)} />}
+      {panel === "reels" && <ReelsCard brandId={brandId} onClose={() => setPanel(null)} />}
+      {panel === "alerts" && <AlertsCard brandId={brandId} onClose={() => setPanel(null)} />}
       {panel === "instagram" && <InstagramCard brandId={brandId} brandName={brandName} onClose={() => setPanel(null)} />}
 
       {view === "table" ? (
@@ -260,14 +264,15 @@ function Row({ lead, selected, onSelect }: { lead: CrmLeadDto; selected: boolean
         )}
         {due !== "none" && (
           <span className={cn("text-[11px] font-semibold", due === "overdue" ? "text-destructive" : due === "today" ? "text-lavd" : "text-muted-foreground")}>
-            {due === "overdue" ? `Overdue ${dayLabel(lead.followUpOn!)}` : due === "today" ? "Today" : dayLabel(lead.followUpOn!)}
+            {due === "overdue" ? `Overdue ${dayLabel(lead.followUpOn!)}` : due === "today" ? `Today${lead.followUpTime ? ` ${timeLabel(lead.followUpTime)}` : ""}` : dayLabel(lead.followUpOn!)}
           </span>
         )}
       </span>
       <span className="truncate text-xs text-muted-foreground">{[lead.phone && `+${lead.phone}`, lead.fields.bhk && `${lead.fields.bhk} BHK`, lead.fields.budget].filter(Boolean).join(" · ") || "No details yet"}</span>
       <span className="truncate text-[11px] text-muted-foreground">
         {STAGE_LABEL[lead.stage]} · {SOURCE_LABEL[lead.source]}
-        {lead.sourceCode ? ` (${lead.sourceCode.startsWith("ad:") ? "ad" : lead.sourceCode})` : ""} · {lead.ownerName ?? "Unassigned"}
+        {lead.sourceCode ? ` (${lead.sourceCode.startsWith("ad:") ? "ad" : lead.sourceCode})` : ""}
+        {lead.reel ? ` · reel “${lead.reel.label}”` : ""} · {lead.ownerName ?? "Unassigned"}
       </span>
     </button>
   );

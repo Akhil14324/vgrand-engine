@@ -1,4 +1,4 @@
-import { CRM_FIELDS } from "@catgpt/types";
+import { CRM_FIELDS, timeLabel } from "@catgpt/types";
 import { advanceStage } from "../whatsapp/logic.js";
 
 /** CRM pure rules used by the API. No I/O. */
@@ -98,12 +98,41 @@ export interface DigestLead {
   phone: string | null;
   igUsername: string | null;
   followUpOn: string;
+  followUpTime?: string | null;
+}
+
+/** The moment of a promised call: an India-time date and "HH:MM". */
+export const callAt = (day: string, time: string) => new Date(Date.parse(`${day}T${time}:00Z`) - IST_MS);
+
+export const HEADS_UP_MS = 2 * 3_600_000;
+export const CALL_NOW_MS = 10 * 60_000;
+/** A reminder is still worth sending this long after the call time. */
+export const CALL_GRACE_MS = 30 * 60_000;
+
+/**
+ * Which reminder is due for a promised call: "heads_up" from 2 h before, "call_now" from
+ * 10 min before until 30 min after. Each is sent once per (date, time): `sent` holds the
+ * "YYYY-MM-DD HH:MM" key it was last sent for.
+ */
+export function callReminderStage(
+  now: Date,
+  day: string,
+  time: string,
+  sent: { headsUpFor: string | null; callNowFor: string | null },
+): "heads_up" | "call_now" | null {
+  const key = `${day} ${time}`;
+  const left = callAt(day, time).getTime() - now.getTime();
+  if (left > HEADS_UP_MS || left < -CALL_GRACE_MS) return null;
+  if (left <= CALL_NOW_MS) return sent.callNowFor === key ? null : "call_now";
+  return sent.headsUpFor === key ? null : "heads_up";
 }
 
 /** The daily WhatsApp text: overdue first, capped so it stays readable. */
 export function followUpDigestText(brand: string, today: string, leads: DigestLead[], max = 15): string {
   const label = (l: DigestLead) => l.name || (l.igUsername ? `@${l.igUsername}` : l.phone ? `+${l.phone}` : "Lead");
-  const lines = leads.slice(0, max).map((l) => `• ${label(l)}${l.phone ? ` (+${l.phone})` : ""} - ${l.followUpOn < today ? `overdue since ${l.followUpOn}` : "today"}`);
+  const at = (l: DigestLead) => (l.followUpTime && l.followUpOn === today ? `today at ${timeLabel(l.followUpTime)}` : "today");
+  const ordered = [...leads].sort((a, b) => a.followUpOn.localeCompare(b.followUpOn) || (a.followUpTime ?? "99").localeCompare(b.followUpTime ?? "99"));
+  const lines = ordered.slice(0, max).map((l) => `• ${label(l)}${l.phone ? ` (+${l.phone})` : ""} - ${l.followUpOn < today ? `overdue since ${l.followUpOn}` : at(l)}`);
   const more = leads.length > max ? `\n…and ${leads.length - max} more in the CRM` : "";
   return `🔔 ${brand}: ${leads.length} lead follow-up${leads.length === 1 ? "" : "s"} due\n${lines.join("\n")}${more}`;
 }

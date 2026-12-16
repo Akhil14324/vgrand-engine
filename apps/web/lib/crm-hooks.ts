@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
+  CrmAlertSettingsDto, CrmAlertSettingsInput, CrmAlertTestDto, CrmAlertTestInput, CrmReelStatDto, CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
 } from "@catgpt/types";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 
@@ -146,6 +146,18 @@ export const useExportLeadsXlsx = () =>
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     },
   });
+
+export const useCrmReels = (brandId: string) =>
+  useQuery({ queryKey: [KEY, "reels", brandId], queryFn: () => apiFetch<{ items: CrmReelStatDto[] }>(`/crm/reels?brandId=${encodeURIComponent(brandId)}`), select: (d) => d.items });
+export const useCrmAlerts = (brandId: string) =>
+  useQuery({ queryKey: [KEY, "alerts", brandId], queryFn: () => apiFetch<CrmAlertSettingsDto>(`/crm/alerts?brandId=${encodeURIComponent(brandId)}`) });
+export const useSaveCrmAlerts = () => {
+  const refresh = useRefresh();
+  return useMutation({ mutationFn: (b: CrmAlertSettingsInput) => apiFetch<CrmAlertSettingsDto>("/crm/alerts", { method: "PUT", json: b }), onSuccess: refresh });
+};
+
+export const useTestCrmAlert = () =>
+  useMutation({ mutationFn: (b: CrmAlertTestInput) => apiFetch<CrmAlertTestDto>("/crm/alerts/test", { method: "POST", json: b }) });
 
 export const useCrmInstagram = (brandId: string) =>
   useQuery({
