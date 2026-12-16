@@ -3,8 +3,8 @@ import { Prisma, prisma, type CrmLead } from "@catgpt/db";
 import {
   CRM_FIELDS,
   customValue,
-  isCustomColumn,
   sheetColumns,
+  storedInCustom,
   timeLabel,
   toCsv,
   type CrmColumn,
@@ -140,7 +140,7 @@ async function editCustom(brandId: string, current: unknown, edit: Record<string
   const columns = await brandColumns(brandId);
   const out = cleanFields(current);
   for (const [key, raw] of Object.entries(edit)) {
-    const col = columns.find((c) => c.key === key && isCustomColumn(c.key));
+    const col = columns.find((c) => c.key === key && storedInCustom(c.key));
     if (!col) throw badRequest("That column no longer exists. Refresh the page.");
     const value = customValue(col, raw);
     if (value === null) {
@@ -436,7 +436,7 @@ export async function importLeads(userId: string, input: CrmImportInput): Promis
 export async function exportLeads(userId: string, brandId: string): Promise<string> {
   const brand = await crmBrand(userId, brandId, { manage: true });
   const [rows, people, columns] = await Promise.all([prisma.crmLead.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }), members(brand), brandColumns(brandId)]);
-  const own = columns.filter((c) => isCustomColumn(c.key));
+  const own = columns.filter((c) => storedInCustom(c.key));
   const label = (key: string) => columns.find((c) => c.key === key)!.label;
   const header = ["name", "phone"].map(label).concat("Instagram", ["source", "stage", "owner", "followUp", ...CRM_FIELDS, "added"].map(label), own.map((c) => c.label));
   return toCsv([
