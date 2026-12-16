@@ -2,18 +2,19 @@
 
 import { useState } from "react";
 import { CRM_FIELDS, CRM_MANUAL_SOURCES, CRM_MAX_IMPORT, CRM_STAGES, csvToImportRows, type CrmMemberDto, type CrmStage } from "@catgpt/types";
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
-import { useCreateLead, useCrmInstagram, useImportLeads, useSetCrmInstagram } from "@/lib/crm-hooks";
+import { useCreateLead, useCrmAlerts, useCrmReels, useCrmInstagram, useImportLeads, useSaveCrmAlerts, useTestCrmAlert, useSetCrmInstagram } from "@/lib/crm-hooks";
 import { FIELD_LABEL, SOURCE_LABEL, STAGE_LABEL, errText } from "./labels";
 
 export function AddLeadCard({ brandId, members, onClose, onAdded }: { brandId: string; members: CrmMemberDto[]; onClose: () => void; onAdded: (id: string) => void }) {
   const create = useCreateLead();
-  const empty = { name: "", phone: "", source: "call" as (typeof CRM_MANUAL_SOURCES)[number], stage: "new" as CrmStage, ownerId: "", followUpOn: "", note: "" };
+  const empty = { name: "", phone: "", source: "call" as (typeof CRM_MANUAL_SOURCES)[number], stage: "new" as CrmStage, ownerId: "", followUpOn: "", followUpTime: "", note: "" };
   const [s, setS] = useState(empty);
   const [fields, setFields] = useState<Partial<Record<(typeof CRM_FIELDS)[number], string>>>({});
   return (
@@ -23,7 +24,7 @@ export function AddLeadCard({ brandId, members, onClose, onAdded }: { brandId: s
         onSubmit={(e) => {
           e.preventDefault();
           create.mutate(
-            { brandId, ...s, ownerId: s.ownerId || null, followUpOn: s.followUpOn || null, fields },
+            { brandId, ...s, ownerId: s.ownerId || null, followUpOn: s.followUpOn || null, followUpTime: s.followUpOn && s.followUpTime ? s.followUpTime : null, fields },
             { onSuccess: (r) => { toast.success("Lead added"); onAdded(r.id); }, onError: (er) => toast.error(errText(er, "Could not add the lead")) },
           );
         }}
@@ -45,6 +46,10 @@ export function AddLeadCard({ brandId, members, onClose, onAdded }: { brandId: s
           <label className="flex items-center gap-2 text-xs">
             Follow up on
             <Input type="date" value={s.followUpOn} onChange={(e) => setS({ ...s, followUpOn: e.target.value })} />
+          </label>
+          <label className="flex items-center gap-2 text-xs">
+            Call time (optional)
+            <Input type="time" disabled={!s.followUpOn} value={s.followUpTime} onChange={(e) => setS({ ...s, followUpTime: e.target.value })} />
           </label>
           {CRM_FIELDS.map((k) => (
             <Input key={k} placeholder={FIELD_LABEL[k]} aria-label={FIELD_LABEL[k]} maxLength={200} value={fields[k] ?? ""} onChange={(e) => setFields({ ...fields, [k]: e.target.value })} />
@@ -132,8 +137,126 @@ export function InstagramCard({ brandId, brandName, onClose }: { brandId: string
             <Button size="sm" variant="outline" disabled={set.isPending} onClick={() => choose(a.accountId, brandId)}>Send leads to {brandName}</Button>
           )}
           {a.brandName && <Button size="sm" variant="ghost" disabled={set.isPending} onClick={() => choose(a.accountId, null)}>Stop</Button>}
+          {a.brandId === brandId && (
+            <label className="flex w-full items-center gap-2 text-xs text-muted-foreground" title="Without this, only comments and DMs that match a keyword rule become leads">
+              <input
+                type="checkbox"
+                checked={a.captureAll}
+                disabled={set.isPending}
+                onChange={(e) =>
+                  set.mutate({ accountId: a.accountId, brandId, captureAll: e.target.checked }, { onError: (err) => toast.error(errText(err, "Could not change this setting")) })
+                }
+              />
+              Add everyone who comments or sends a DM, not only keyword matches
+            </label>
+          )}
         </div>
       ))}
+      <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
+    </Card>
+  );
+}
+
+/** Who is alerted when a new lead arrives. Nobody until the owner picks. */
+export function AlertsCard({ brandId, onClose }: { brandId: string; onClose: () => void }) {
+  const settings = useCrmAlerts(brandId);
+  const save = useSaveCrmAlerts();
+  const test = useTestCrmAlert();
+  const runTest = (userId: string, channel: "whatsapp" | "voice") =>
+    test.mutate({ brandId, userId, channel }, { onSuccess: (r) => (r.ok ? toast.success(r.message) : toast.error(r.message)), onError: (e) => toast.error(errText(e, "Could not run the test")) });
+  const [ids, setIds] = useState<string[]>([]);
+  const [whatsapp, setWhatsapp] = useState(false);
+  const [phones, setPhones] = useState<Record<string, string>>({});
+  const [voice, setVoice] = useState(false);
+  useEffect(() => {
+    if (settings.data) {
+      setIds(settings.data.userIds);
+      setWhatsapp(settings.data.whatsapp);
+      setPhones(settings.data.phones);
+      setVoice(settings.data.voice);
+    }
+  }, [settings.data]);
+  const toggle = (id: string) => setIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="text-sm font-semibold">New-lead alerts</h3>
+      <p className="text-xs text-muted-foreground">
+        Tick who is told when a new lead arrives. They get an app notification, and a WhatsApp if their number is filled in. Call reminders for a lead go to the number of the person it is assigned to, ticked or not.
+      </p>
+      {settings.isError && <p className="text-xs text-destructive">{errText(settings.error, "Could not load alert settings")}</p>}
+      {settings.data?.members.map((m) => (
+        <div key={m.id} className="flex flex-wrap items-center gap-2">
+          <label className="flex w-40 items-center gap-2 text-sm">
+            <input type="checkbox" checked={ids.includes(m.id)} onChange={() => toggle(m.id)} /> {m.name}
+          </label>
+          {settings.data?.canManage && (
+            <Input type="tel" className="h-8 max-w-56" placeholder="WhatsApp number" aria-label={`WhatsApp number for ${m.name}`} value={phones[m.id] ?? ""} onChange={(e) => setPhones((cur) => ({ ...cur, [m.id]: e.target.value }))} />
+          )}
+          {settings.data?.canManage && settings.data.phones[m.id] && settings.data.phones[m.id] === phones[m.id] && (
+            <>
+              <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => runTest(m.id, "whatsapp")}>Test WhatsApp</Button>
+              {settings.data.voiceAvailable && <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => runTest(m.id, "voice")}>Test call</Button>}
+            </>
+          )}
+        </div>
+      ))}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={whatsapp} onChange={(e) => setWhatsapp(e.target.checked)} />
+        Also WhatsApp a broker for Instagram leads (brokers are set on the WhatsApp page)
+      </label>
+      <label className={`flex items-center gap-2 text-sm ${settings.data?.voiceAvailable ? "" : "text-muted-foreground"}`}>
+        <input type="checkbox" checked={voice} disabled={!settings.data?.voiceAvailable} onChange={(e) => setVoice(e.target.checked)} />
+        Phone the assigned person 10 minutes before a promised call
+        {settings.data && !settings.data.voiceAvailable && " (needs a calling service to be set up)"}
+      </label>
+      {settings.data && (
+        <ul className="space-y-0.5 text-xs text-muted-foreground">
+          <li>{settings.data.whatsappSetup.connected ? `✅ WhatsApp number connected${settings.data.whatsappSetup.phone ? ` (${settings.data.whatsappSetup.phone})` : ""}` : "⬜ WhatsApp number not connected yet (connect it on the WhatsApp page)"}</li>
+          <li>{settings.data.whatsappSetup.template === "approved" ? "✅ Alert template approved" : settings.data.whatsappSetup.template === "not_approved" ? "⬜ The selected alert template is not approved by Meta yet" : "⬜ No alert template selected (without one, WhatsApp only reaches people who messaged the number in the last 24 hours)"}</li>
+          <li>{settings.data.voiceAvailable ? "✅ Calling service connected" : "⬜ Calling service (Exotel) not set up yet"}</li>
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={save.isPending || !settings.data}
+          onClick={() => save.mutate({ brandId, userIds: ids, whatsapp, phones, voice }, { onSuccess: () => toast.success("Alert settings saved"), onError: (e) => toast.error(errText(e, "Could not save")) })}
+        >
+          {save.isPending ? "Saving…" : "Save"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
+      </div>
+    </Card>
+  );
+}
+
+/** Which Instagram reels brought the most leads. */
+export function ReelsCard({ brandId, onClose }: { brandId: string; onClose: () => void }) {
+  const reels = useCrmReels(brandId);
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="text-sm font-semibold">Leads by reel</h3>
+      <p className="text-xs text-muted-foreground">Counts the people whose first comment was on that reel. Leads from before reel tags existed are not included.</p>
+      {reels.isError && <p className="text-xs text-destructive">{errText(reels.error, "Could not load reels")}</p>}
+      {reels.data?.length === 0 && <p className="text-sm text-muted-foreground">No lead has come from a reel yet.</p>}
+      {reels.data && reels.data.length > 0 && (
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr><th className="py-1 font-medium">Reel</th><th className="w-16 py-1 font-medium">Leads</th><th className="w-16 py-1 font-medium">Won</th></tr>
+          </thead>
+          <tbody>
+            {reels.data.map((r) => (
+              <tr key={r.mediaId} className="border-t">
+                <td className="max-w-0 truncate py-1.5 pr-2">
+                  {r.permalink ? <a href={r.permalink} target="_blank" rel="noreferrer" className="underline">{r.label}</a> : r.label}
+                </td>
+                <td className="py-1.5 font-medium">{r.leads}</td>
+                <td className="py-1.5">{r.won}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
     </Card>
   );

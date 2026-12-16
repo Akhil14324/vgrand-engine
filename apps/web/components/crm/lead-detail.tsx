@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
-import { CRM_FIELDS, CRM_STAGES, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto } from "@catgpt/types";
+import { CRM_FIELDS, CRM_STAGES, callIcs, googleCalendarUrl, timeLabel, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto } from "@catgpt/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -56,8 +56,19 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
               {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </Select>
           </label>
-          <FollowUp key={lead.followUpOn ?? "none"} value={lead.followUpOn} onSave={(followUpOn) => save({ followUpOn })} />
+          <FollowUp key={`${lead.followUpOn ?? "none"} ${lead.followUpTime ?? ""}`} day={lead.followUpOn} time={lead.followUpTime} onSave={save} />
         </div>
+        {lead.followUpOn && lead.followUpTime && <CallCalendar lead={lead} />}
+        {lead.reel && (
+          <p className="text-xs text-muted-foreground">
+            Came from reel:{" "}
+            {lead.reel.permalink ? (
+              <a href={lead.reel.permalink} target="_blank" rel="noreferrer" className="font-medium text-foreground underline">{lead.reel.label}</a>
+            ) : (
+              <span className="font-medium text-foreground">{lead.reel.label}</span>
+            )}
+          </p>
+        )}
       </Card>
 
       <DetailsForm lead={lead} />
@@ -110,21 +121,45 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
   );
 }
 
-/** Saves on leaving the field: a date input reports half-typed years while being edited. */
-function FollowUp({ value, onSave }: { value: string | null; onSave: (v: string | null) => void }) {
-  const [draft, setDraft] = useState(value ?? "");
+/** Puts the promised call in the viewer's own calendar: Google Calendar, or any app through an .ics file. */
+function CallCalendar({ lead }: { lead: CrmLeadDto }) {
+  const event = {
+    title: `Call ${leadName(lead)}`,
+    details: `${lead.phone ? `+${lead.phone}\n` : ""}${typeof window === "undefined" ? "" : `${window.location.origin}/crm?brand=${lead.brandId}&lead=${lead.id}`}`,
+    day: lead.followUpOn!,
+    time: lead.followUpTime!,
+  };
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([callIcs({ ...event, uid: lead.id })], { type: "text/calendar" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: "call.ics" });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
   return (
-    <label className="space-y-1 text-xs font-medium">
-      Next follow-up
-      <Input
-        type="date"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          if (draft !== (value ?? "")) onSave(draft || null);
-        }}
-      />
-    </label>
+    <p className="text-xs text-muted-foreground">
+      Call at {timeLabel(lead.followUpTime!)}:{" "}
+      <a href={googleCalendarUrl(event)} target="_blank" rel="noreferrer" className="font-medium text-foreground underline">Add to Google Calendar</a>
+      {" · "}
+      <button type="button" onClick={download} className="font-medium text-foreground underline">Download .ics</button>
+    </p>
+  );
+}
+
+/** Saves on leaving the field: a date input reports half-typed years while being edited. */
+function FollowUp({ day, time, onSave }: { day: string | null; time: string | null; onSave: (patch: CrmLeadUpdateInput) => void }) {
+  const [d, setD] = useState(day ?? "");
+  const [t, setT] = useState(time ?? "");
+  const commit = () => {
+    if (d !== (day ?? "") || t !== (time ?? "")) onSave({ followUpOn: d || null, followUpTime: d && t ? t : null });
+  };
+  return (
+    <div className="space-y-1 text-xs font-medium sm:col-span-3">
+      Next follow-up (add a time to get call reminders)
+      <div className="flex gap-1.5">
+        <Input type="date" className="max-w-48" aria-label="Follow-up date" value={d} onChange={(e) => setD(e.target.value)} onBlur={commit} />
+        <Input type="time" className="max-w-40" aria-label="Call time" title={t ? `Reminders at ${timeLabel(t)}` : "Add a time to get call reminders"} disabled={!d} value={t} onChange={(e) => setT(e.target.value)} onBlur={commit} />
+      </div>
+    </div>
   );
 }
 

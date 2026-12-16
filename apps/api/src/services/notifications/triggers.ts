@@ -4,6 +4,7 @@
  * throws, and uses a dedupe key so repeated calls for one event notify once.
  */
 import { prisma, Prisma } from "@catgpt/db";
+import { timeLabel } from "@catgpt/types";
 import { clip } from "./logic.js";
 import { notify } from "./service.js";
 
@@ -466,6 +467,43 @@ export const notifyDeliverable = safe(
 );
 
 /* -------------------------------- CRM leads ------------------------------- */
+
+const leadWho = (l: { name: string | null; igUsername: string | null; phone: string | null }) =>
+  l.name?.trim() || (l.igUsername ? `@${l.igUsername}` : l.phone ? `+${l.phone}` : "a lead");
+
+/** A promised call is coming up: "heads_up" two hours before, "call_now" ten minutes before. */
+export const notifyCallReminder = safe("crm-call", async (leadId: string, userId: string, stage: "heads_up" | "call_now", day: string, time: string) => {
+  const lead = await prisma.crmLead.findUnique({ where: { id: leadId }, include: { brand: { select: { name: true } } } });
+  if (!lead) return;
+  const at = timeLabel(time);
+  await notify({
+    userId,
+    category: "followups",
+    type: stage === "call_now" ? "crm.call_now" : "crm.call_heads_up",
+    title: stage === "call_now" ? `Call ${leadWho(lead)} now (${at})` : `Call ${leadWho(lead)} at ${at}`,
+    body: `${lead.brand.name}${lead.phone ? ` · +${lead.phone}` : ""}. ${stage === "call_now" ? "The promised call time is almost here." : "A call is promised in about 2 hours."}`,
+    module: "crm",
+    recordId: lead.id,
+    url: `/crm?brand=${lead.brandId}&lead=${lead.id}`,
+    dedupeKey: `crm-call:${lead.id}:${day} ${time}:${stage}`,
+  });
+});
+
+export const notifyNewLead = safe("crm-new-lead", async (userId: string, leadId: string) => {
+  const lead = await prisma.crmLead.findUnique({ where: { id: leadId }, include: { brand: { select: { name: true } } } });
+  if (!lead) return;
+  await notify({
+    userId,
+    category: "followups",
+    type: "crm.new_lead",
+    title: `New lead: ${leadWho(lead)}`,
+    body: `${lead.brand.name}. From ${lead.source === "instagram" ? "Instagram" : lead.source.replace("_", " ")}${lead.phone ? ` · +${lead.phone}` : ""}.`,
+    module: "crm",
+    recordId: lead.id,
+    url: `/crm?brand=${lead.brandId}&lead=${lead.id}`,
+    dedupeKey: `crm-new-lead:${lead.id}`,
+  });
+});
 
 export const notifyLeadFollowUpDue = safe("lead-followup", async (leadId: string, userId: string, day: string) => {
   const dedupeKey = `crm-followup:${leadId}:${day}`;

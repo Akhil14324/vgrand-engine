@@ -5,6 +5,7 @@ import {
   customValue,
   isCustomColumn,
   sheetColumns,
+  timeLabel,
   toCsv,
   type CrmColumn,
   type CrmSheetInput,
@@ -17,6 +18,7 @@ import {
   type CrmLeadListDto,
   type CrmLeadUpdateInput,
   type CrmMemberDto,
+  type CrmReelStatDto,
   type CrmRemindersDto,
   type CrmNoteInput,
   type CrmSource,
@@ -32,6 +34,7 @@ import { adoptWhatsappChats, backfillInstagramLeads, writeBackToWhatsapp } from 
 import { CLOSED_STAGES, cleanFields, editFields, mergeLeads, stageLabel } from "./logic.js";
 import { buildXlsx } from "../../lib/xlsx.js";
 import { crmWorkbook, excelFileName } from "./excel.js";
+import { fillReels, recentMedia } from "./reels.js";
 
 export const PAGE_SIZE = 100;
 
@@ -87,6 +90,8 @@ const toLeadDto = (l: CrmLead, people: CrmMemberDto[]): CrmLeadDto => ({
   ownerId: l.ownerId,
   ownerName: l.ownerId ? (people.find((p) => p.id === l.ownerId)?.name ?? "Former member") : null,
   followUpOn: toDay(l.followUpOn),
+  followUpTime: l.followUpOn ? l.followUpTime : null,
+  reel: l.sourceMediaId ? { mediaId: l.sourceMediaId, label: "Reel", permalink: null } : null,
   fields: cleanFields(l.fields),
   custom: cleanFields(l.custom),
   sourceCode: l.sourceCode,
@@ -201,6 +206,7 @@ export async function listReminders(userId: string, todayStr: string): Promise<C
       phone: l.phone,
       instagram: l.igUsername,
       followUpOn: toDay(l.followUpOn)!,
+      followUpTime: l.followUpTime,
       daysOverdue: Math.round((today.getTime() - l.followUpOn!.getTime()) / 86_400_000),
     })),
   };
@@ -242,8 +248,10 @@ export async function listLeads(userId: string, brandId: string, query: ListQuer
     brandColumns(brandId),
   ]);
   const byStage = Object.fromEntries(stages.map((s) => [s.stage, s._count._all]));
+  const items = rows.map((l) => toLeadDto(l, people));
+  await fillReels(brandId, items);
   return {
-    items: rows.map((l) => toLeadDto(l, people)),
+    items,
     total,
     counts: { all: stages.reduce((n, s) => n + s._count._all, 0), overdue, today: dueToday, byStage },
     members: people,
@@ -261,8 +269,10 @@ export async function getLead(userId: string, id: string): Promise<CrmLeadDetail
       ? prisma.whatsappMessage.findMany({ where: { contact: { waId: lead.phone, number: { brandId: lead.brandId } } }, orderBy: { createdAt: "desc" }, take: 50 })
       : Promise.resolve([]),
   ]);
+  const dto = toLeadDto(lead, people);
+  await fillReels(lead.brandId, [dto]);
   return {
-    lead: toLeadDto(lead, people),
+    lead: dto,
     activities: activities.map((a) => ({
       id: a.id,
       kind: a.kind,
@@ -288,6 +298,7 @@ export async function createLead(userId: string, input: z.output<typeof crmLeadC
         stage: input.stage,
         ownerId: input.ownerId,
         followUpOn: fromDay(input.followUpOn),
+        followUpTime: input.followUpOn ? (input.followUpTime ?? null) : null,
         fields: cleanFields(input.fields),
         activities: {
           create: [
@@ -324,9 +335,13 @@ export async function updateLead(userId: string, id: string, input: CrmLeadUpdat
     data.ownerId = input.ownerId;
     history.push({ kind: "owner", text: input.ownerId ? `Assigned to ${people.find((p) => p.id === input.ownerId)!.name}` : "Owner removed", userId });
   }
-  if (input.followUpOn !== undefined && input.followUpOn !== toDay(lead.followUpOn)) {
-    data.followUpOn = fromDay(input.followUpOn);
-    history.push({ kind: "followup", text: input.followUpOn ? `Follow-up set for ${input.followUpOn}` : "Follow-up cleared", userId });
+  const day = input.followUpOn !== undefined ? input.followUpOn : toDay(lead.followUpOn);
+  // A set time only makes sense with a date; clearing the date clears the time.
+  const time = day ? (input.followUpTime !== undefined ? input.followUpTime : (lead.followUpTime ?? null)) : null;
+  if (day !== toDay(lead.followUpOn) || time !== (lead.followUpTime ?? null)) {
+    data.followUpOn = fromDay(day);
+    data.followUpTime = time;
+    history.push({ kind: "followup", text: day ? `Follow-up set for ${day}${time ? ` at ${timeLabel(time)}` : ""}` : "Follow-up cleared", userId });
   }
   if (input.fields) {
     const edit = editFields(lead.fields, input.fields);
@@ -457,6 +472,23 @@ export async function exportLeadsXlsx(userId: string, brandId: string): Promise<
   return { file: buildXlsx(sheets), fileName: excelFileName(brand.name) };
 }
 
+/** How many leads each Instagram reel brought in, most first. */
+export async function listReelStats(userId: string, brandId: string): Promise<{ items: CrmReelStatDto[] }> {
+  await crmBrand(userId, brandId);
+  const leads = await prisma.crmLead.findMany({ where: { brandId, sourceMediaId: { not: null } }, select: { sourceMediaId: true, stage: true }, take: 20_000 });
+  const by = new Map<string, { leads: number; won: number }>();
+  for (const l of leads) {
+    const s = by.get(l.sourceMediaId!) ?? { leads: 0, won: 0 };
+    s.leads++;
+    if (l.stage === "won") s.won++;
+    by.set(l.sourceMediaId!, s);
+  }
+  if (!by.size) return { items: [] };
+  const media = await recentMedia(brandId);
+  const items = [...by].map(([mediaId, s]) => ({ mediaId, label: media.get(mediaId)?.label ?? "Reel", permalink: media.get(mediaId)?.permalink ?? null, ...s }));
+  return { items: items.sort((a, b) => b.leads - a.leads).slice(0, 50) };
+}
+
 /* -------------------------------- instagram -------------------------------- */
 
 /** Accounts that may feed this brand: its workspace's accounts and the viewer's own. */
@@ -471,7 +503,7 @@ export async function listInstagramRoutes(userId: string, brandId: string): Prom
   for (const a of accounts) {
     const routed = a.crmRoute?.brand;
     const visible = routed ? await crmBrand(userId, routed.id).then(() => true, () => false) : false;
-    out.push({ accountId: a.id, handle: a.handle ?? a.displayName, brandId: routed?.id ?? null, brandName: routed ? (visible ? routed.name : "another brand") : null });
+    out.push({ accountId: a.id, handle: a.handle ?? a.displayName, brandId: routed?.id ?? null, brandName: routed ? (visible ? routed.name : "another brand") : null, captureAll: a.crmRoute?.captureAll ?? false });
   }
   return out;
 }
@@ -492,8 +524,8 @@ export async function setInstagramRoute(userId: string, input: CrmInstagramRoute
   if (!sameScope) throw badRequest("This Instagram account belongs to a different workspace than the brand");
   await prisma.crmInstagramRoute.upsert({
     where: { accountId: account.id },
-    create: { accountId: account.id, brandId: brand.id, createdById: userId },
-    update: { brandId: brand.id, createdById: userId },
+    create: { accountId: account.id, brandId: brand.id, createdById: userId, captureAll: input.captureAll ?? true },
+    update: { brandId: brand.id, createdById: userId, ...(input.captureAll === undefined ? {} : { captureAll: input.captureAll }) },
   });
   return { added: await backfillInstagramLeads(account, brand.id) };
 }

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { Bell } from "lucide-react";
-import type { CrmReminderDto } from "@catgpt/types";
+import { timeLabel, type CrmReminderDto } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toaster";
@@ -14,7 +14,7 @@ import { dayLabel, leadName } from "./labels";
 
 const SEEN_KEY = "catgpt-crm-reminded";
 const leadHref = (r: CrmReminderDto) => `/crm?brand=${encodeURIComponent(r.brandId)}&lead=${encodeURIComponent(r.leadId)}`;
-const dueText = (r: CrmReminderDto) => (r.daysOverdue <= 0 ? "Follow up today" : `Overdue since ${dayLabel(r.followUpOn)}`);
+const dueText = (r: CrmReminderDto) => (r.daysOverdue <= 0 ? `Follow up today${r.followUpTime ? ` at ${timeLabel(r.followUpTime)}` : ""}` : `Overdue since ${dayLabel(r.followUpOn)}`);
 
 /** Lead ids already announced today (so a poll never re-notifies). */
 function readSeen(): string[] {

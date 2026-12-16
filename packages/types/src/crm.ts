@@ -117,6 +117,8 @@ export function customValue(col: Pick<CrmColumn, "type" | "options">, raw: strin
   return v;
 }
 
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 17:00");
+
 export const crmLeadCreateSchema = z
   .object({
     brandId: z.string().min(1),
@@ -126,6 +128,7 @@ export const crmLeadCreateSchema = z
     stage: z.enum(CRM_STAGES).default("new"),
     ownerId: z.string().min(1).nullable().default(null),
     followUpOn: day.nullable().default(null),
+    followUpTime: time.nullable().default(null),
     fields: fields.default({}),
     note: z.string().trim().max(2000).default(""),
   })
@@ -138,6 +141,7 @@ export const crmLeadUpdateSchema = z.object({
   stage: z.enum(CRM_STAGES).optional(),
   ownerId: z.string().min(1).nullable().optional(),
   followUpOn: day.nullable().optional(),
+  followUpTime: time.nullable().optional(),
   /** Only the keys sent are changed; an empty string clears that field. */
   fields: fields.optional(),
   /** Values of the team's own columns, by column key; same rules as fields. */
@@ -169,8 +173,20 @@ export const crmImportSchema = z.object({
 });
 export type CrmImportInput = z.infer<typeof crmImportSchema>;
 
-export const crmInstagramRouteSchema = z.object({ accountId: z.string().min(1), brandId: z.string().min(1).nullable() });
+export const crmInstagramRouteSchema = z.object({
+  accountId: z.string().min(1),
+  brandId: z.string().min(1).nullable(),
+  /** Turn every comment or DM into a lead, not only keyword matches. */
+  captureAll: z.boolean().optional(),
+});
 export type CrmInstagramRouteInput = z.infer<typeof crmInstagramRouteSchema>;
+
+export interface CrmReelDto {
+  mediaId: string;
+  /** Start of the reel's caption, or "Reel". */
+  label: string;
+  permalink: string | null;
+}
 
 export interface CrmLeadDto {
   id: string;
@@ -185,11 +201,15 @@ export interface CrmLeadDto {
   ownerName: string | null;
   /** YYYY-MM-DD */
   followUpOn: string | null;
+  /** India-time HH:MM of a promised call on that day. */
+  followUpTime: string | null;
   fields: Partial<Record<string, string>>;
   /** Values of the team's own columns, by column key. */
   custom: Partial<Record<string, string>>;
   /** Reel/ad link code (or ad:<id>) that brought the lead. */
   sourceCode: string | null;
+  /** The Instagram reel or post the lead first commented on. */
+  reel: CrmReelDto | null;
   /** 0-100 lead score. */
   score: number | null;
   createdAt: string;
@@ -225,6 +245,7 @@ export interface CrmReminderDto {
   phone: string | null;
   instagram: string | null;
   followUpOn: string;
+  followUpTime: string | null;
   /** 0 = due today. */
   daysOverdue: number;
 }
@@ -250,9 +271,112 @@ export interface CrmInstagramAccountDto {
   handle: string | null;
   brandId: string | null;
   brandName: string | null;
+  captureAll: boolean;
+}
+
+export const crmAlertSettingsSchema = z.object({
+  brandId: z.string().min(1),
+  userIds: z.array(z.string().min(1)).max(30),
+  whatsapp: z.boolean(),
+  phones: z.record(z.string(), z.string().trim().max(30)).default({}),
+  voice: z.boolean().default(false),
+});
+export type CrmAlertSettingsInput = z.infer<typeof crmAlertSettingsSchema>;
+
+export const crmAlertTestSchema = z.object({
+  brandId: z.string().min(1),
+  userId: z.string().min(1),
+  channel: z.enum(["whatsapp", "voice"]),
+});
+export type CrmAlertTestInput = z.infer<typeof crmAlertTestSchema>;
+
+export interface CrmAlertTestDto {
+  ok: boolean;
+  /** What happened, or what to fix, in words for the owner. */
+  message: string;
+}
+
+export interface CrmAlertSettingsDto {
+  userIds: string[];
+  whatsapp: boolean;
+  /** Members' numbers by user id. Only sent to viewers who can manage the settings. */
+  phones: Record<string, string>;
+  voice: boolean;
+  /** Whether a calling service is configured on the server. */
+  voiceAvailable: boolean;
+  /** The brand's connected WhatsApp business number, if any, and whether its alert template is usable. */
+  whatsappSetup: { connected: boolean; phone: string | null; template: "none" | "not_approved" | "approved" };
+  members: CrmMemberDto[];
+  /** Whether the viewer may change who is alerted (brand or workspace owner). */
+  canManage: boolean;
 }
 
 /* ------------------------------- pure rules -------------------------------- */
+
+/** A team member's number as digits with country code (a bare 10-digit number is Indian), "" if blank, null if unusable. */
+export function staffPhone(raw: string): string | null {
+  if (!raw.trim()) return "";
+  if (/[^\d\s()+.-]/.test(raw)) return null;
+  let d = raw.replace(/\D/g, "").replace(/^0+/, "");
+  if (d.length === 10) d = `91${d}`;
+  return d.length >= 11 && d.length <= 15 ? d : null;
+}
+
+export interface CrmReelStatDto {
+  mediaId: string;
+  label: string;
+  permalink: string | null;
+  leads: number;
+  won: number;
+}
+
+/** The moment of a promised call: an India-time date and "HH:MM". */
+export const callStartsAt = (day: string, time: string) => new Date(Date.parse(`${day}T${time}:00Z`) - 330 * 60_000);
+
+const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+
+export interface CallEvent {
+  title: string;
+  details: string;
+  day: string;
+  time: string;
+}
+
+/** A pre-filled "new event" page in Google Calendar (a 30 minute call). No sign-in or API key needed. */
+export function googleCalendarUrl(e: CallEvent): string {
+  const start = callStartsAt(e.day, e.time);
+  const q = { action: "TEMPLATE", text: e.title, details: e.details, dates: `${stamp(start)}/${stamp(new Date(start.getTime() + 30 * 60_000))}` };
+  return `https://calendar.google.com/calendar/render?${Object.entries(q).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;
+}
+
+/** An .ics file any calendar app opens, with alerts 2 hours and 10 minutes before the call. */
+export function callIcs(e: CallEvent & { uid: string }, now = new Date()): string {
+  const start = callStartsAt(e.day, e.time);
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const alarm = (trigger: string, text: string) => ["BEGIN:VALARM", `TRIGGER:${trigger}`, "ACTION:DISPLAY", `DESCRIPTION:${text}`, "END:VALARM"];
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//CatGPT//CRM//EN",
+    "BEGIN:VEVENT",
+    `UID:${e.uid}@catgpt`,
+    `DTSTAMP:${stamp(now)}`,
+    `DTSTART:${stamp(start)}`,
+    `DTEND:${stamp(new Date(start.getTime() + 30 * 60_000))}`,
+    `SUMMARY:${esc(e.title)}`,
+    `DESCRIPTION:${esc(e.details)}`,
+    ...alarm("-PT2H", "Call in 2 hours"),
+    ...alarm("-PT10M", "Call in 10 minutes"),
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+}
+
+/** "17:00" as "5:00 pm". */
+export function timeLabel(time: string): string {
+  const [h, m] = time.split(":").map(Number) as [number, number];
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+}
 
 export function followUpDue(followUpOn: string | null, today: string): CrmDue {
   if (!followUpOn) return "none";

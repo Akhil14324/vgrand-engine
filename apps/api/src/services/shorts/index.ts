@@ -13,6 +13,7 @@ import { registerWhatsappHandlers } from "../whatsapp/processor.js";
 import { registerPerformanceHandlers } from "../marketing-agents/performance.js";
 import { registerFollowUpDigest } from "../crm/followup-digest.js";
 import { registerFollowUpDue } from "../crm/followup-due.js";
+import { registerCallReminders } from "../crm/call-reminders.js";
 import { registerReportHandlers } from "../marketing-agents/report.js";
 import { registerPostingTracker } from "../posting-tracker.js";
 
@@ -45,6 +46,7 @@ export function startShortsFactory(): void {
     registerReportHandlers();
     registerFollowUpDigest();
     registerFollowUpDue();
+    registerCallReminders();
     registerPostingTracker();
     if (process.env.SHORTS_DISABLED !== "1") {
       registerShortsHandlers();

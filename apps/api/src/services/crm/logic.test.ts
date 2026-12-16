@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crmLeadCreateSchema, crmLeadUpdateSchema, csvToImportRows, followUpDue, parseCsv, toCsv } from "@catgpt/types";
+import { callIcs, staffPhone, crmLeadCreateSchema, crmLeadUpdateSchema, csvToImportRows, followUpDue, googleCalendarUrl, parseCsv, toCsv } from "@catgpt/types";
 import { cleanFields, editFields, followUpSweepDay, mergeLeads, morningIst, type Mergeable } from "./logic.js";
 
 const lead = (over: Partial<Mergeable> = {}): Mergeable => ({
@@ -72,7 +72,7 @@ describe("merge", () => {
   });
 });
 
-import { followUpDigestText, istDay, nextMorningIst } from "./logic.js";
+import { callReminderStage, followUpDigestText, istDay, nextMorningIst } from "./logic.js";
 
 describe("follow-up digest", () => {
   it("picks the next 09:00 India time", () => {
@@ -99,5 +99,70 @@ describe("lead deadline timing", () => {
     expect(followUpSweepDay(new Date("2026-12-05T18:29:00Z"))).toBe("2026-12-05");
     // Past midnight in India: the next date waits for its own morning.
     expect(followUpSweepDay(new Date("2026-12-05T18:31:00Z"))).toBeNull();
+  });
+});
+
+describe("promised calls", () => {
+  const none = { headsUpFor: null, callNowFor: null };
+  // 17:00 IST on 16 Dec is 11:30 UTC.
+  const at = (hhmmIst: string) => new Date(Date.parse(`2026-12-16T${hhmmIst}:00Z`) - 5.5 * 3_600_000);
+
+  it("sends the heads-up two hours before and the call-now ten minutes before", () => {
+    expect(callReminderStage(at("14:59"), "2026-12-16", "17:00", none)).toBeNull();
+    expect(callReminderStage(at("15:00"), "2026-12-16", "17:00", none)).toBe("heads_up");
+    expect(callReminderStage(at("16:49"), "2026-12-16", "17:00", none)).toBe("heads_up");
+    expect(callReminderStage(at("16:50"), "2026-12-16", "17:00", none)).toBe("call_now");
+    expect(callReminderStage(at("17:30"), "2026-12-16", "17:00", none)).toBe("call_now");
+    expect(callReminderStage(at("17:31"), "2026-12-16", "17:00", none)).toBeNull();
+  });
+
+  it("sends each reminder once per date and time, and again if the time changes", () => {
+    const sent = { headsUpFor: "2026-12-16 17:00", callNowFor: "2026-12-16 17:00" };
+    expect(callReminderStage(at("15:30"), "2026-12-16", "17:00", sent)).toBeNull();
+    expect(callReminderStage(at("16:55"), "2026-12-16", "17:00", sent)).toBeNull();
+    expect(callReminderStage(at("16:55"), "2026-12-16", "17:00", { ...sent, callNowFor: "2026-12-16 16:00" })).toBe("call_now");
+    expect(callReminderStage(at("15:30"), "2026-12-16", "17:30", sent)).toBe("heads_up");
+  });
+
+  it("puts the call time in the morning summary and lists the earliest first", () => {
+    const text = followUpDigestText("Infra", "2026-12-16", [
+      { name: "Sita", phone: null, igUsername: null, followUpOn: "2026-12-16", followUpTime: "17:00" },
+      { name: "Ravi", phone: null, igUsername: null, followUpOn: "2026-12-16", followUpTime: "10:30" },
+      { name: "Old", phone: null, igUsername: null, followUpOn: "2026-12-14" },
+    ]);
+    expect(text.indexOf("Old")).toBeLessThan(text.indexOf("Ravi"));
+    expect(text.indexOf("Ravi")).toBeLessThan(text.indexOf("Sita"));
+    expect(text).toContain("Ravi - today at 10:30 am");
+    expect(text).toContain("Sita - today at 5:00 pm");
+  });
+});
+
+describe("calendar links for a call", () => {
+  const e = { title: "Call Ravi", details: "+919000000001, see CRM", day: "2026-12-16", time: "17:00" };
+
+  it("converts the India-time call to UTC for Google Calendar", () => {
+    const url = new URL(googleCalendarUrl(e));
+    expect(url.searchParams.get("text")).toBe("Call Ravi");
+    // 17:00 IST is 11:30 UTC; the call is 30 minutes long.
+    expect(url.searchParams.get("dates")).toBe("20261216T113000Z/20261216T120000Z");
+  });
+
+  it("writes an .ics with the call and both alerts, escaping text", () => {
+    const ics = callIcs({ ...e, uid: "L1" }, new Date("2026-12-15T00:00:00Z"));
+    expect(ics).toContain("DTSTART:20261216T113000Z");
+    expect(ics).toContain("TRIGGER:-PT2H");
+    expect(ics).toContain("TRIGGER:-PT10M");
+    expect(ics).toContain("DESCRIPTION:+919000000001\\, see CRM");
+    expect(ics.split("\r\n")[0]).toBe("BEGIN:VCALENDAR");
+  });
+});
+
+describe("staffPhone", () => {
+  it("adds 91 to a 10-digit number and refuses junk", () => {
+    expect(staffPhone("98765 43210")).toBe("919876543210");
+    expect(staffPhone("+91 98765-43210")).toBe("919876543210");
+    expect(staffPhone("")).toBe("");
+    expect(staffPhone("12345")).toBeNull();
+    expect(staffPhone("call me")).toBeNull();
   });
 });

@@ -65,6 +65,14 @@ const envSchema = z.object({
   TYPESAFE_BASE_URL: opt(z.string().url()),
   JEV_MODEL: opt(z.string().min(1)),
 
+  /** Exotel — rings the assigned person before a promised CRM call. All five are needed; off otherwise. */
+  EXOTEL_SID: opt(z.string().min(1)),
+  EXOTEL_API_KEY: opt(z.string().min(1)),
+  EXOTEL_API_TOKEN: opt(z.string().min(1)),
+  EXOTEL_CALLER_ID: opt(z.string().min(1)),
+  EXOTEL_FLOW_ID: opt(z.string().min(1)),
+  EXOTEL_BASE_URL: opt(z.string().url()),
+
   DEFAULT_IMAGE_PROVIDER: opt(z.enum(["openai", "flux", "ideogram"])),
   FLUX_API_KEY: opt(z.string().min(1)),
   FLUX_MODEL_ENDPOINT: opt(z.string().min(1)),

@@ -5,6 +5,8 @@ import { NOTES_IN_ROW, crmWorkbook, excelFileName, requirementCell, type ExcelAc
 const lead = (over: Partial<CrmLeadDto> = {}): CrmLeadDto => ({
   id: "L1",
   brandId: "B1",
+  followUpTime: null,
+  reel: null,
   name: "Ramesh",
   phone: "919876543210",
   instagram: null,

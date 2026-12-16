@@ -4,6 +4,8 @@ import {
   CRM_SOURCES,
   CRM_STAGES,
   crmImportSchema,
+  crmAlertSettingsSchema,
+  crmAlertTestSchema,
   crmInstagramRouteSchema,
   crmLeadCreateSchema,
   crmLeadUpdateSchema,
@@ -24,12 +26,14 @@ import {
   importLeads,
   listInstagramRoutes,
   listLeads,
+  listReelStats,
   listReminders,
   mergeInto,
   saveSheet,
   setInstagramRoute,
   updateLead,
 } from "../services/crm/service.js";
+import { getAlertSettings, saveAlertSettings, testAlert } from "../services/crm/alerts.js";
 
 const brandQuery = z.object({ brandId: z.string().min(1) });
 
@@ -100,6 +104,16 @@ export async function crmRoutes(app: FastifyInstance) {
       .header("Content-Disposition", `attachment; filename="leads.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`)
       .send(file);
   });
+
+  /** Leads per Instagram reel. */
+  app.get("/crm/reels", async (req) => listReelStats(req.userId, parseBody(brandQuery, req.query).brandId));
+
+  /** Who is alerted when a new lead arrives. */
+  app.get("/crm/alerts", async (req) => getAlertSettings(req.userId, parseBody(brandQuery, req.query).brandId));
+
+  app.put("/crm/alerts", async (req) => saveAlertSettings(req.userId, parseBody(crmAlertSettingsSchema, req.body)));
+
+  app.post("/crm/alerts/test", async (req) => testAlert(req.userId, parseBody(crmAlertTestSchema, req.body)));
 
   app.get("/crm/instagram", async (req) => ({ items: await listInstagramRoutes(req.userId, parseBody(brandQuery, req.query).brandId) }));
 
