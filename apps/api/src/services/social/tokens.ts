@@ -4,7 +4,7 @@ import { decryptToken, encryptToken } from "../../lib/social-crypto.js";
 import { SocialPublishError } from "./errors.js";
 import { form, readJson, socialFetch } from "./http.js";
 import { graphBase } from "./oauth/meta.js";
-import { GOOGLE_TOKEN_URL } from "./oauth/google.js";
+import { googleEndpoints } from "./oauth/google.js";
 import { X_TOKEN_URL, xBasicAuth } from "./oauth/x.js";
 
 export interface DecryptedTokens {
@@ -78,7 +78,7 @@ async function refresh(stale: SocialAccount): Promise<DecryptedTokens> {
   const refreshToken = decryptToken(account.refreshTokenEnc);
 
   const isX = account.platform === "x";
-  const res = await socialFetch(isX ? X_TOKEN_URL : GOOGLE_TOKEN_URL, {
+  const res = await socialFetch(isX ? X_TOKEN_URL : googleEndpoints.token, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",

@@ -3,8 +3,8 @@
 import { createContext, useContext } from "react";
 import type { MarketingAgentKey } from "@catgpt/types";
 
-export type ModuleTab = "agents" | "chat" | "campaigns" | "approvals" | "activity" | "memory" | "settings";
-export const MODULE_TABS: ModuleTab[] = ["agents", "chat", "campaigns", "approvals", "activity", "memory", "settings"];
+export type ModuleTab = "agents" | "chat" | "campaigns" | "calendar" | "approvals" | "activity" | "memory" | "settings";
+export const MODULE_TABS: ModuleTab[] = ["agents", "chat", "campaigns", "calendar", "approvals", "activity", "memory", "settings"];
 
 /**
  * Lets the chat advisors and the Agent Team panels hand work to each other

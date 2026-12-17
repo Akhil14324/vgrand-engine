@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Copy, Download, Loader2, Pencil, RefreshCw, Wand2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, Copy, Download, FileText, Loader2, Pencil, RefreshCw, Send, Wand2, Youtube } from "lucide-react";
 import { REEL_TEMPLATES, REEL_TYPE_LABELS, reelLanguage, type ReelDetailDto } from "@catgpt/types";
 import { ShortsShell, fmtWhen } from "@/components/shorts/shorts-shell";
 import { ReelPipelineSteps } from "@/components/shorts/reel-pipeline";
@@ -16,6 +16,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
 import { useRegenerateReel, useReel, useRenderReel } from "@/lib/shorts-reel-hooks";
+import { formatInZone, useReelYoutubeUploads } from "@/lib/youtube-hooks";
+import { PublishDialog, type PublishMode } from "@/components/youtube/publish-dialog";
+import { StatusBadge, UploadDetailDialog, UploadProgress } from "@/components/youtube/upload-detail";
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiRequestError ? e.message : e instanceof Error ? e.message : fallback);
 const usd = (x: number) => (x === 0 ? "$0.00" : x < 0.01 ? "< $0.01" : `$${x.toFixed(2)}`);
@@ -121,6 +124,7 @@ function Finished({ reel }: { reel: ReelDetailDto }) {
       </Card>
 
       <div className="space-y-4">
+        <YoutubePublishCard reel={reel} />
         <Card className="space-y-3 p-4">
           <div className="flex items-center gap-2 text-sm font-medium text-emerald-600">Ready to publish</div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
@@ -314,6 +318,62 @@ function NotFinished({ reel }: { reel: ReelDetailDto }) {
       </div>
       <p className="text-xs text-muted-foreground">Try again resumes from what already worked: the script, voiceovers and visuals that were made are reused.</p>
       <RunDetails reel={reel} />
+    </Card>
+  );
+}
+
+/* --------------------------------- YouTube -------------------------------- */
+
+/** Publish the finished reel to a connected YouTube channel: now, on a schedule, or as a draft. */
+function YoutubePublishCard({ reel }: { reel: ReelDetailDto }) {
+  const [mode, setMode] = useState<PublishMode | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const uploads = useReelYoutubeUploads(reel.id);
+  const script = reel.script;
+  const source = {
+    reelId: reel.id,
+    previewUrl: reel.fileUrl,
+    durationSec: reel.videoDurationSec,
+    width: reel.width,
+    height: reel.height,
+    defaults: { title: reel.title, description: script ? `${script.caption}\n\n${script.hashtags.map((h) => `#${h}`).join(" ")}`.trim() : "", tags: script?.hashtags ?? [] },
+  };
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <Youtube className="h-4 w-4 text-red-600" /> YouTube
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => setMode("now")}><Send className="h-4 w-4" /> Publish Now</Button>
+        <Button size="sm" variant="outline" onClick={() => setMode("manual")}><CalendarClock className="h-4 w-4" /> Schedule</Button>
+        <Button size="sm" variant="outline" onClick={() => setMode("draft")}><FileText className="h-4 w-4" /> Save as Draft</Button>
+        {reel.downloadUrl && (
+          <Button size="sm" variant="ghost" asChild>
+            <a href={reel.downloadUrl}><Download className="h-4 w-4" /> Download Video</a>
+          </Button>
+        )}
+      </div>
+      {(uploads.data?.length ?? 0) > 0 && (
+        <ul className="space-y-1.5">
+          {uploads.data!.map((u) => (
+            <li key={u.id}>
+              <button type="button" onClick={() => setOpenId(u.id)} className="w-full space-y-1 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent">
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate">{u.channelTitle}: {u.title}</span>
+                  <StatusBadge status={u.status} />
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {u.status === "published" ? `Published ${formatInZone(u.publishedAt, u.timezone)}` : formatInZone(u.publishAt, u.timezone)}
+                  {u.error ? ` · ${u.error}` : ""}
+                </span>
+                <UploadProgress u={u} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <PublishDialog open={mode !== null} onOpenChange={(o) => !o && setMode(null)} source={source} initialMode={mode ?? "now"} />
+      <UploadDetailDialog id={openId} onClose={() => setOpenId(null)} />
     </Card>
   );
 }

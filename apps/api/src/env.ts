@@ -182,6 +182,11 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: opt(z.string().min(1)),
   /** Set to "public" once the Google OAuth app is verified; until then uploads are private. */
   YOUTUBE_VISIBILITY: opt(z.enum(["private", "public"])),
+  /** YouTube publishing: a scheduled public video is uploaded this many minutes before its
+   *  publish time and YouTube publishes it natively (status.publishAt). */
+  YOUTUBE_UPLOAD_LEAD_MINUTES: z.coerce.number().int().min(15).max(7 * 24 * 60).default(120),
+  /** Set to true to stop the YouTube autopilot (agents never start new videos). Uploads still run. */
+  YOUTUBE_AUTOPILOT_DISABLED: bool,
 
   /* ---- Shorts Factory (see DECISIONS.md). Strings here; validated by services/shorts/env-check.ts
      so a bad value reports clearly instead of stopping the whole API from booting. ---- */

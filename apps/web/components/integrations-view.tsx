@@ -1,6 +1,10 @@
 "use client";
 
-/** Operator view of the server's API keys: which are set and whether they work. Never shows a value. */
+/**
+ * Settings > Integrations. Everyone: connected YouTube channels (connect,
+ * reconnect, disconnect, automation). Admins also see the server's API keys:
+ * which are set and whether they work (never a value).
+ */
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -13,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/utils";
+import { ChannelsSection } from "@/components/youtube/channels-section";
 
 const STATE: Record<IntegrationState, { label: string; className: string }> = {
   connected: { label: "Connected", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
@@ -37,11 +42,29 @@ export function IntegrationsView() {
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-2xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">
-            <List />
+            <ChannelsSection />
+            <AdminList />
           </div>
         </main>
       </div>
     </RequireAuth>
+  );
+}
+
+function AdminList() {
+  const { user } = useAuth();
+  const access = useQuery({
+    queryKey: ["integrations", "access"],
+    enabled: !!user,
+    staleTime: 10 * 60_000,
+    queryFn: () => apiFetch<{ admin: boolean }>("/integrations/access"),
+  });
+  if (!access.data?.admin) return null;
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <h2 className="text-base font-medium">Server API keys (admin)</h2>
+      <List />
+    </div>
   );
 }
 

@@ -416,3 +416,33 @@ the schedule.
   `RAILPACK_DEPLOY_APT_PACKAGES="fonts-noto-core"` (or bundle the Noto Indic TTFs in `apps/api/assets/fonts`).
 - **Render cost**: ~1x realtime per pass at 1080x1920 on a laptop (a 30 s reel took ~2 min locally);
   720p is offered as the faster option.
+
+# YouTube connection, publishing and scheduling (2026-12-15)
+
+Setup steps and Railway variables: `YOUTUBE_SETUP.md`.
+
+## YouTube facts checked against developers.google.com (2026-12-15)
+
+- `videos.insert` is counted in a separate **upload bucket: 100 uploads/day per project** (shared with Shorts Factory, `shorts_quota_days`). Other calls share **10,000 units/day**: `videos.update`, `thumbnails.set`, `playlistItems.insert/delete` = 50, list calls = 1. Both reset at midnight Pacific.
+- Since 2 Nov 2026 uploads from unverified API projects are no longer locked to private (revision history).
+- `status.publishAt` works only with `privacyStatus: private` on a video that has never been published; YouTube flips it to public at that time.
+- Resumable uploads: chunks must be multiples of 256 KB; `308 Resume Incomplete` with a `Range` header; a `PUT` with `Content-Range: bytes */<size>` asks how much arrived; an expired session answers 404.
+- OAuth apps in *Testing* get refresh tokens that expire after 7 days; the four scopes are sensitive and need Google verification for a public app.
+- Shorts may be up to 3 minutes (vertical or square). YouTube Analytics has no hour dimension (only day/week), so hour-of-day ranking can only come from the channel's own published videos.
+
+## Decisions
+
+- **Reuse, don't add.** Connection = the existing `SocialAccount` + Google OAuth popup (`/social/connect/youtube`), tokens encrypted with `SOCIAL_TOKEN_KEY` and refreshed by `ensureFreshToken`; a `YoutubeChannel` row per account holds settings/stats. Jobs = the Shorts Postgres queue (idempotency keys `yt_upload:<id>`, `yt_post:<id>`, `yt_publish_check:<id>`, singletons `yt:sync`/`yt:maintenance`/`yt:autopilot`). No Redis, no new worker process, no third-party publisher.
+- **Statuses** draft → awaiting_approval → scheduled → uploading → published | failed | cancelled, changed only by conditional updates. A published or cancelled item never goes back to the queue.
+- **On-time publishing without CatGPT running:** public items with a future time are uploaded `YOUTUBE_UPLOAD_LEAD_MINUTES` (default 120) early as private + `publishAt`, so YouTube publishes them itself. A `yt_publish_check` job confirms it went live (retries for 6 h, then marks failed and notifies). Unlisted/private items upload at their time.
+- **Resumable, no double uploads:** the session URI is saved before any bytes are sent and `bytesSent` after each 8 MB chunk; a retry or restart probes the session and continues. Upload quota is reserved once per *session* and only after the channel's token is confirmed usable (a revoked channel must not burn one of the 100 daily uploads).
+- **Duplicates:** each upload snapshots its file and stores a SHA-256; a partial unique index on `(channelId, contentHash)` where status is not cancelled/failed blocks the same video twice per channel. Checked before slot rules so the user sees "already published" rather than a slot clash.
+- **Slots:** per-channel max/day, max/week and minimum gap (in the channel's time zone) apply to every schedule, including agent ones; "now" still respects the gap. Smart Scheduling ranks the owner's recurring slots by YouTube Analytics daily views (needs 28+ days) and the channel's own published-hour results (needs 5+ videos); whatever is missing is stated, never guessed.
+- **Edits to a video already on YouTube go to YouTube first;** the local row changes only after YouTube accepted, so CatGPT never shows a time YouTube doesn't have. Only the channel owner may change on-YouTube videos. Cancel sets it private on YouTube and never deletes user content.
+- **Agents publish only when authorized:** Socialsync hands completed Motion reels to `youtubeFromAgentReels`; they are scheduled only when the channel has Auto Publish on, Require approval off and is not paused, otherwise they wait in "Awaiting approval". The autopilot starts at most one Agent Team campaign per channel slot (`requestKey yt:<channelId>:<slot>`), within the channel's daily/monthly AI spend limit (AgentUsage of its campaigns), and `YOUTUBE_AUTOPILOT_DISABLED=1` turns it off.
+- **Errors:** auth problems (expired/revoked token, or a token that can't be decrypted after a `SOCIAL_TOKEN_KEY` change) mark the channel "Reconnect required" and notify once a day; items wait and resume after reconnecting. Quota errors defer to the reset (rate limits: 5 min). Google's non-retryable errors fail the item with the reason; everything else retries (8 attempts) and then fails with a notification.
+
+## Verified / not verified
+
+- Verified locally (2026-12-15) with `YOUTUBE_IT=1` against a throwaway PGlite database and a fake Google server (`youtube-publishing.it.test.ts`, 12 scenarios): connect + automatic token refresh, interrupted upload resumed in the same session, duplicate prevention (service + index), slot rules, native scheduled publishing + reschedule on YouTube + live confirmation, cancel, restart recovery of a lost job, revoked token → reconnect → resume, failed remote reschedule leaves local data untouched, agent approval gate, autopilot campaign + spend limit, quota accounting. The web pages were checked in a browser against that local API.
+- **Not verified against real Google:** no Google OAuth client or token key is configured in the build environment. The first real connect/upload after setting the Railway variables is the live check.

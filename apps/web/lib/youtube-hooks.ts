@@ -1,0 +1,210 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  CreateYoutubeUploadRequest,
+  UpdateYoutubeUploadRequest,
+  YoutubeChannelDto,
+  YoutubeChannelSettingsPatch,
+  YoutubeEventDto,
+  YoutubeFileDto,
+  YoutubeKind,
+  YoutubeOverviewDto,
+  YoutubePlaylistDto,
+  YoutubeSuggestionsDto,
+  YoutubeUploadDto,
+  YoutubeUploadStatus,
+  YoutubeVideoDto,
+} from "@catgpt/types";
+import { apiFetch, openSocialConnectPopup } from "@/lib/api";
+
+const KEY = "youtube";
+
+/** Every YouTube query shares the "youtube" prefix, so one invalidation refreshes the dashboard, calendar and lists. */
+export function useYoutubeRefresh() {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: [KEY] });
+}
+
+/** Polls faster while something is uploading so progress moves on screen. */
+const busy = (items: { status: YoutubeUploadStatus }[] | undefined) => items?.some((u) => u.status === "uploading") ?? false;
+
+export const useYoutubeOverview = (enabled = true) =>
+  useQuery({
+    queryKey: [KEY, "overview"],
+    enabled,
+    queryFn: () => apiFetch<YoutubeOverviewDto>("/youtube/overview"),
+    refetchInterval: (q) => (busy(q.state.data?.upcoming) ? 4_000 : 30_000),
+  });
+
+export const useYoutubeChannels = (enabled = true) =>
+  useQuery({ queryKey: [KEY, "channels"], enabled, queryFn: () => apiFetch<{ items: YoutubeChannelDto[] }>("/youtube/channels"), select: (d) => d.items });
+
+export const useYoutubePlaylists = (channelId: string | null) =>
+  useQuery({
+    queryKey: [KEY, "playlists", channelId],
+    enabled: !!channelId,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: () => apiFetch<{ items: YoutubePlaylistDto[] }>(`/youtube/channels/${channelId}/playlists`),
+    select: (d) => d.items,
+  });
+
+export const useYoutubeVideos = (channelId: string | null) =>
+  useQuery({
+    queryKey: [KEY, "videos", channelId],
+    enabled: !!channelId,
+    staleTime: 10 * 60_000,
+    retry: false,
+    queryFn: () => apiFetch<{ items: YoutubeVideoDto[] }>(`/youtube/channels/${channelId}/videos`),
+    select: (d) => d.items,
+  });
+
+export const useSuggestTimes = (channelId: string | null, excludeId?: string, enabled = true) =>
+  useQuery({
+    queryKey: [KEY, "suggest", channelId, excludeId ?? null],
+    enabled: !!channelId && enabled,
+    queryFn: () => apiFetch<YoutubeSuggestionsDto>(`/youtube/channels/${channelId}/suggest-times${excludeId ? `?exclude=${excludeId}` : ""}`),
+  });
+
+export const useReelYoutubeUploads = (reelId: string | null) =>
+  useQuery({
+    queryKey: [KEY, "reel", reelId],
+    enabled: !!reelId,
+    queryFn: () => apiFetch<{ items: YoutubeUploadDto[] }>(`/youtube/uploads?reelId=${reelId}`),
+    select: (d) => d.items,
+    refetchInterval: (q) => (busy(q.state.data?.items) ? 4_000 : 30_000),
+  });
+
+export const useYoutubeUpload = (id: string | null) =>
+  useQuery({
+    queryKey: [KEY, "upload", id],
+    enabled: !!id,
+    queryFn: () => apiFetch<YoutubeUploadDto>(`/youtube/uploads/${id}`),
+    refetchInterval: (q) => (q.state.data?.status === "uploading" ? 3_000 : 20_000),
+  });
+
+export const useYoutubeUploadEvents = (id: string | null) =>
+  useQuery({ queryKey: [KEY, "upload-events", id], enabled: !!id, queryFn: () => apiFetch<{ items: YoutubeEventDto[] }>(`/youtube/uploads/${id}/events`), select: (d) => d.items });
+
+export interface CalendarFilters {
+  from: string;
+  to: string;
+  channelId?: string;
+  kind?: YoutubeKind;
+  status?: YoutubeUploadStatus;
+}
+
+export const useYoutubeCalendar = (f: CalendarFilters, enabled = true) =>
+  useQuery({
+    queryKey: [KEY, "calendar", f],
+    enabled,
+    placeholderData: (prev) => prev,
+    queryFn: () => {
+      const p = new URLSearchParams({ from: f.from, to: f.to });
+      if (f.channelId) p.set("channelId", f.channelId);
+      if (f.kind) p.set("kind", f.kind);
+      if (f.status) p.set("status", f.status);
+      return apiFetch<{ items: YoutubeUploadDto[]; unscheduled: YoutubeUploadDto[] }>(`/youtube/calendar?${p}`);
+    },
+    refetchInterval: 30_000,
+  });
+
+function useYtMutation<V, R>(fn: (v: V) => Promise<R>) {
+  const refresh = useYoutubeRefresh();
+  return useMutation({ mutationFn: fn, onSuccess: () => void refresh() });
+}
+
+export const useCreateYoutubeUpload = () => useYtMutation((b: CreateYoutubeUploadRequest) => apiFetch<YoutubeUploadDto>("/youtube/uploads", { method: "POST", json: b }));
+
+export const useUpdateYoutubeUpload = () =>
+  useYtMutation((v: { id: string; body: UpdateYoutubeUploadRequest }) => apiFetch<YoutubeUploadDto>(`/youtube/uploads/${v.id}`, { method: "PATCH", json: v.body }));
+
+export type UploadAction = "approve" | "cancel" | "restore" | "retry" | "publish-now";
+export const useYoutubeUploadAction = () =>
+  useYtMutation((v: { id: string; action: UploadAction }) => apiFetch<YoutubeUploadDto>(`/youtube/uploads/${v.id}/${v.action}`, { method: "POST" }));
+
+export const useRejectYoutubeUpload = () =>
+  useYtMutation((v: { id: string; note?: string }) => apiFetch<YoutubeUploadDto>(`/youtube/uploads/${v.id}/reject`, { method: "POST", json: { note: v.note } }));
+
+export const useDeleteYoutubeUpload = () => useYtMutation((id: string) => apiFetch<void>(`/youtube/uploads/${id}`, { method: "DELETE" }));
+
+export const useYoutubeFileUpload = () =>
+  useMutation({
+    mutationFn: (v: { file: File; kind: "video" | "thumbnail" }) => {
+      const fd = new FormData();
+      fd.append("file", v.file);
+      return apiFetch<YoutubeFileDto>(`/youtube/files?kind=${v.kind}`, { method: "POST", body: fd });
+    },
+  });
+
+export const useUpdateChannelSettings = () =>
+  useYtMutation((v: { id: string; patch: YoutubeChannelSettingsPatch }) => apiFetch<YoutubeChannelDto>(`/youtube/channels/${v.id}`, { method: "PATCH", json: v.patch }));
+
+export const useRefreshChannel = () => useYtMutation((id: string) => apiFetch<YoutubeChannelDto>(`/youtube/channels/${id}/refresh`, { method: "POST" }));
+
+export const useDisconnectChannel = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiFetch<void>(`/youtube/channels/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [KEY] });
+      void qc.invalidateQueries({ queryKey: ["social", "accounts"] });
+    },
+  });
+};
+
+/**
+ * Google sign-in in a popup (the shared social connect flow). When the popup
+ * closes, the channel list reloads; the server creates the channel row in the callback.
+ */
+export function useConnectYoutube() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (workspaceId: string | null) => {
+      const popup = openSocialConnectPopup();
+      try {
+        const { url } = await apiFetch<{ url: string }>(`/social/connect/youtube${workspaceId ? `?workspaceId=${workspaceId}` : ""}`);
+        if (!popup) {
+          window.location.assign(url);
+          return;
+        }
+        popup.location.href = url;
+        const timer = window.setInterval(() => {
+          if (popup.closed) {
+            window.clearInterval(timer);
+            void qc.invalidateQueries({ queryKey: [KEY] });
+            void qc.invalidateQueries({ queryKey: ["social", "accounts"] });
+          }
+        }, 800);
+      } catch (e) {
+        popup?.close();
+        throw e;
+      }
+    },
+  });
+}
+
+/* ------------------------------- display helpers ------------------------------ */
+
+export const STATUS_STYLE: Record<YoutubeUploadStatus, string> = {
+  draft: "bg-muted text-muted-foreground",
+  awaiting_approval: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  scheduled: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  uploading: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+  published: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+  failed: "bg-destructive/15 text-destructive",
+  cancelled: "bg-muted text-muted-foreground line-through",
+};
+
+/** "Tue 17 Dec, 18:00" in the given zone (falls back to the browser's). */
+export function formatInZone(iso: string | null, tz?: string): string {
+  if (!iso) return "Not scheduled";
+  try {
+    return new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(iso));
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+}
+
+export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";

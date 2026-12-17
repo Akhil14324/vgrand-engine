@@ -39,6 +39,7 @@ import { videoStudioRoutes } from "./routes/video-studio.js";
 import { videoPlanRoutes } from "./routes/video-plan.js";
 import { shortsRoutes } from "./routes/shorts.js";
 import { shortsPublicRoutes } from "./routes/shorts-public.js";
+import { youtubePublicRoutes, youtubeRoutes } from "./routes/youtube.js";
 import { shortsReelRoutes } from "./routes/shorts-reels.js";
 import { igAutomationRoutes } from "./routes/ig-automation.js";
 import { igWebhookRoutes } from "./routes/ig-webhook.js";
@@ -168,6 +169,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(shortsRoutes);
   await app.register(shortsReelRoutes);
   await app.register(shortsPublicRoutes);
+  await app.register(youtubeRoutes);
+  await app.register(youtubePublicRoutes);
   await app.register(igAutomationRoutes);
   await app.register(igWebhookRoutes);
   await app.register(whatsappRoutes);
