@@ -28,7 +28,7 @@ export async function sweepDueFollowUps(now = new Date()): Promise<void> {
   const day = followUpSweepDay(now);
   if (!day) return;
   const leads = await prisma.crmLead.findMany({
-    where: { followUpOn: new Date(`${day}T00:00:00Z`), stage: { notIn: CLOSED_STAGES } },
+    where: { followUpOn: new Date(`${day}T00:00:00Z`), stage: { notIn: CLOSED_STAGES }, archivedAt: null },
     include: {
       brand: { select: { id: true, name: true, userId: true } },
       activities: { where: { kind: { in: ["followup", "created"] } }, select: { text: true, createdAt: true } },

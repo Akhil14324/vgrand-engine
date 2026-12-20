@@ -45,6 +45,8 @@ import { igAutomationRoutes } from "./routes/ig-automation.js";
 import { igWebhookRoutes } from "./routes/ig-webhook.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
 import { crmRoutes } from "./routes/crm.js";
+import { crmSheetRoutes } from "./routes/crm-sheet.js";
+import { crmIntelRoutes } from "./routes/crm-intel.js";
 import { reviewQrPublicRoutes, reviewQrRoutes } from "./routes/review-qr.js";
 import { marketingAgentRoutes } from "./routes/marketing-agents.js";
 import { seoRoutes } from "./routes/seo.js";
@@ -171,6 +173,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(igWebhookRoutes);
   await app.register(whatsappRoutes);
   await app.register(crmRoutes);
+  await app.register(crmSheetRoutes);
+  await app.register(crmIntelRoutes);
   await app.register(reviewQrRoutes);
   await app.register(reviewQrPublicRoutes);
   await app.register(marketingAgentRoutes);

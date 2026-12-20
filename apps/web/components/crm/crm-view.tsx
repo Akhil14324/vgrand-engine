@@ -1,12 +1,12 @@
 "use client";
 
 import { NotificationBell } from "@/components/notifications/notification-bell";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, FileSpreadsheet, Instagram, LayoutList, MoreHorizontal, Plus, Table2, Upload } from "lucide-react";
+import { ArrowLeft, BarChart3, Copy, FileSpreadsheet, Grid3x3, Instagram, Kanban, LayoutList, MoreHorizontal, Plus, Settings2, Sparkles, Table2, Upload, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmLeadDto } from "@catgpt/types";
+import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmCategory, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -21,9 +21,16 @@ import { LeadDetail } from "./lead-detail";
 import { LeadTable } from "./lead-table";
 import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
 import { SiteVisits } from "./site-visits";
+import { SheetsView } from "./sheets/sheets-view";
+import { AnalyticsView } from "./analytics-view";
+import { AssistantPanel } from "./assistant-panel";
+import { TemperatureChip } from "./colors";
+import { DuplicatesDialog } from "./duplicates-dialog";
+import { PipelineView } from "./pipeline-view";
+import { CrmSettingsDialog } from "./settings/crm-settings-dialog";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
-const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", page: 1 };
+const NO_FILTERS: CrmFilters = { stage: "", source: "", owner: "", q: "", due: "", temperature: "", pipelineId: "", page: 1 };
 const PAGE_SIZE = 100;
 const VIEW_KEY = "crm-view";
 type View = "list" | "table";
@@ -35,7 +42,42 @@ const savedView = (): View => {
   }
 };
 
+/** Interfaces over the same leads: the CRM View, the spreadsheet-style Sheets View, the Pipeline board and Analytics. */
+type Mode = "crm" | "sheets" | "pipeline" | "analytics";
+const MODES: Mode[] = ["crm", "sheets", "pipeline", "analytics"];
+const isMode = (m: string | null): m is Mode => !!m && (MODES as string[]).includes(m);
+const MODE_KEY = "crm-mode";
+const savedMode = (): Mode => {
+  try {
+    const m = localStorage.getItem(MODE_KEY);
+    return isMode(m) ? m : "crm";
+  } catch {
+    return "crm";
+  }
+};
+const MODE_TAB: Record<Mode, [string, string, React.ComponentType<{ className?: string }>]> = {
+  crm: ["CRM View", "CRM", Users],
+  sheets: ["Sheets View", "Sheets", Grid3x3],
+  pipeline: ["Pipeline", "Pipeline", Kanban],
+  analytics: ["Analytics", "Stats", BarChart3],
+};
+
 export function CrmView() {
+  const params = useSearchParams();
+  // Read after mount: the server render has no localStorage.
+  const [mode, setModeState] = useState<Mode>("crm");
+  useEffect(() => {
+    const asked = params.get("mode");
+    setModeState(isMode(asked) ? asked : savedMode());
+  }, [params]);
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    try {
+      localStorage.setItem(MODE_KEY, m);
+    } catch {
+      /* private mode: the choice just isn't remembered */
+    }
+  };
   return (
     <RequireAuth>
       <div className="app-safe-screen flex flex-col">
@@ -47,44 +89,113 @@ export function CrmView() {
           </Button>
           <div className="min-w-0 flex-1">
             <h1 className="font-display text-lg font-semibold leading-tight tracking-tight">CRM</h1>
-            <p className="truncate text-xs text-muted-foreground">Every lead, who owns it, and when to follow up</p>
+            <p className="hidden truncate text-xs text-muted-foreground sm:block">Every lead, who owns it, and when to follow up</p>
+          </div>
+          {/* Keyed by mode: the hand-drawn fill of a Button is drawn once, so a switched button is remounted to redraw. */}
+          <div className="flex shrink-0 overflow-hidden rounded-md border" role="tablist" aria-label="CRM interface">
+            {MODES.map((m) => {
+              const [long, short, Icon] = MODE_TAB[m];
+              return (
+                <Button key={`${m}-${mode}`} size="sm" variant={mode === m ? "default" : "ghost"} className="rounded-none px-2 sm:px-3" role="tab" aria-selected={mode === m} aria-label={long} onClick={() => setMode(m)}>
+                  <Icon className="size-4" /> <span className="hidden md:inline">{long}</span>
+                  <span className="sr-only md:hidden">{short}</span>
+                </Button>
+              );
+            })}
           </div>
           <NotificationBell />
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">
-            <Body />
-          </div>
-        </main>
+        <Body mode={mode} setMode={setMode} />
       </div>
     </RequireAuth>
   );
 }
 
-function Body() {
+function Body({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
+  const [assistant, setAssistant] = useState(false);
   const brands = useBrands();
   const params = useSearchParams();
   const [pick, setPick] = useState<string | null>(params.get("brand"));
-  if (brands.isLoading) return <Skeleton className="h-40 w-full" />;
-  if (brands.isError) return <Card className="p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>;
+  // The open lead is shared by both interfaces.
+  const [sel, setSel] = useState<string | null>(params.get("brand") ? params.get("lead") : null);
+  // Each interface stays mounted once opened, so switching keeps its filters, scroll and unsaved cells.
+  const [opened, setOpened] = useState<Set<Mode>>(() => new Set());
+  useEffect(() => {
+    setOpened((o) => (o.has(mode) ? o : new Set(o).add(mode)));
+  }, [mode]);
+
+  const shell = (children: React.ReactNode) => (
+    <main className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">{children}</div>
+    </main>
+  );
+  if (brands.isLoading) return shell(<Skeleton className="h-40 w-full" />);
+  if (brands.isError) return shell(<Card className="p-4 text-sm">{errText(brands.error, "Could not load your brands")}</Card>);
   const list = brands.data ?? [];
   const brand = list.find((b) => b.id === pick) ?? list[0];
-  if (!brand) return <Card className="p-6 text-sm">Leads belong to a brand. <Link className="underline" href="/brand">Create a brand</Link> first.</Card>;
+  if (!brand) return shell(<Card className="p-6 text-sm">Leads belong to a brand. <Link className="underline" href="/brand">Create a brand</Link> first.</Card>);
+  const picker = (compact: boolean) => (
+    <Select
+      className={compact ? "h-8 w-auto max-w-44 text-xs" : "w-auto min-w-56"}
+      value={brand.id}
+      onChange={(e) => {
+        setPick(e.target.value);
+        setSel(null);
+      }}
+      aria-label="Brand"
+    >
+      {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+    </Select>
+  );
   return (
     <>
-      <Select className="w-auto min-w-56" value={brand.id} onChange={(e) => setPick(e.target.value)} aria-label="Brand">
-        {list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-      </Select>
-      {/* Keyed so filters and the open lead reset when the brand changes. */}
-      <Leads key={brand.id} brandId={brand.id} brandName={brand.name} initialLead={brand.id === params.get("brand") ? params.get("lead") : null} />
+      <main className={cn("min-h-0 flex-1 overflow-y-auto", mode !== "crm" && "hidden")}>
+        <div className="mx-auto w-full max-w-6xl space-y-3 px-3 py-4 sm:px-4 sm:py-6">
+          {picker(false)}
+          {/* Keyed so filters reset when the brand changes. */}
+          <Leads key={brand.id} brandId={brand.id} brandName={brand.name} sel={sel} setSel={setSel} />
+        </div>
+      </main>
+      {opened.has("sheets") && (
+        <main className={cn("min-h-0 flex-1 overflow-hidden", mode !== "sheets" && "hidden")}>
+          <SheetsView key={brand.id} brandId={brand.id} brandName={brand.name} brandPicker={picker(true)} selected={sel} onSelect={setSel} />
+        </main>
+      )}
+      {opened.has("pipeline") && (
+        <main className={cn("min-h-0 flex-1 overflow-hidden", mode !== "pipeline" && "hidden")}>
+          <PipelineView key={brand.id} brandId={brand.id} brandPicker={picker(true)} selected={mode === "pipeline" ? sel : null} onSelect={setSel} />
+        </main>
+      )}
+      {mode === "analytics" && (
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <AnalyticsView key={brand.id} brandId={brand.id} brandName={brand.name} brandPicker={picker(true)} />
+        </main>
+      )}
+      {assistant ? (
+        <div className="fixed inset-x-2 bottom-2 z-40 sm:inset-x-auto sm:right-4 sm:w-[420px]">
+          <AssistantPanel
+            key={brand.id}
+            brandId={brand.id}
+            onClose={() => setAssistant(false)}
+            onOpenLead={(id) => {
+              setSel(id);
+              if (mode === "analytics") setMode("crm");
+            }}
+          />
+        </div>
+      ) : (
+        <Button className="fixed bottom-4 right-4 z-40 shadow-lg" size="sm" onClick={() => setAssistant(true)} aria-label="Ask the CRM assistant">
+          <Sparkles className="size-4" /> <span className="hidden sm:inline">Ask CRM</span>
+        </Button>
+      )}
     </>
   );
 }
 
-function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName: string; initialLead: string | null }) {
+function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName: string; sel: string | null; setSel: (id: string | null) => void }) {
   const [f, setF] = useState(NO_FILTERS);
-  const [sel, setSel] = useState<string | null>(initialLead);
   const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
+  const [dialog, setDialog] = useState<"settings" | "duplicates" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const excel = useExportLeadsXlsx();
   const [view, setViewState] = useState<View>(savedView);
@@ -111,9 +222,20 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant={!f.due && !f.stage ? "default" : "outline"} onClick={() => setF(NO_FILTERS)}>All leads {data.counts.all}</Button>
+        <Button size="sm" variant={!f.due && !f.stage && !f.temperature ? "default" : "outline"} onClick={() => setF(NO_FILTERS)}>All leads {data.counts.all}</Button>
         {chip("Overdue", data.counts.overdue, "overdue", true)}
         {chip("Today", data.counts.today, "today")}
+        {data.categories.filter((c) => (data.counts.byTemperature[c.key] ?? 0) > 0 || f.temperature === c.key).map((c) => (
+          <button
+            key={c.key}
+            aria-pressed={f.temperature === c.key}
+            onClick={() => set({ temperature: f.temperature === c.key ? "" : c.key })}
+            className={cn("flex items-center gap-1 rounded-md border px-1.5 py-1 text-xs", f.temperature === c.key ? "border-primary ring-1 ring-primary" : "hover:bg-muted")}
+          >
+            <TemperatureChip categories={data.categories} value={c.key} />
+            <span className="tabular-nums">{data.counts.byTemperature[c.key] ?? 0}</span>
+          </button>
+        ))}
         <div className="ml-auto flex flex-wrap gap-2">
           <div className="flex overflow-hidden rounded-md border" role="group" aria-label="View">
             <Button size="sm" variant={view === "list" ? "default" : "ghost"} className="rounded-none" aria-pressed={view === "list"} onClick={() => setView("list")}>
@@ -123,6 +245,8 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
               <Table2 className="size-4" /> Table
             </Button>
           </div>
+          <Button size="sm" variant="outline" onClick={() => setDialog("duplicates")}><Copy className="size-4" /> Duplicates</Button>
+          <Button size="sm" variant="outline" onClick={() => setDialog("settings")}><Settings2 className="size-4" /> Settings</Button>
           {(view === "list" || data.canManage) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -147,6 +271,8 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
       </div>
 
       <SiteVisits brandId={brandId} />
+      {dialog === "settings" && <CrmSettingsDialog brandId={brandId} onClose={() => setDialog(null)} />}
+      {dialog === "duplicates" && <DuplicatesDialog brandId={brandId} onClose={() => setDialog(null)} onOpen={(id) => { setDialog(null); setSel(id); }} />}
 
       {panel === "add" && <AddLeadCard brandId={brandId} members={data.members} onClose={() => setPanel(null)} onAdded={(id) => { setPanel(null); setSel(id); }} />}
       {panel === "import" && <ImportLeadsCard brandId={brandId} onClose={() => setPanel(null)} />}
@@ -163,6 +289,7 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
               canManage={data.canManage}
               selected={sel}
               onOpen={setSel}
+              categories={data.categories}
               toolbar={
                 <>
                   <Input className="max-w-xs flex-1" placeholder="Search name, number or @username" value={f.q} onChange={(e) => set({ q: e.target.value })} />
@@ -179,6 +306,12 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
                     <option value="none">Unassigned</option>
                     {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                   </Select>
+                  {data.pipelines.length > 1 && (
+                    <Select className="w-auto" value={f.pipelineId ?? ""} onChange={(e) => set({ pipelineId: e.target.value })} aria-label="Pipeline">
+                      <option value="">All pipelines</option>
+                      {data.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </Select>
+                  )}
                   <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads</span>
                 </>
               }
@@ -221,7 +354,7 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
             </Select>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {data.items.map((l) => <Row key={l.id} lead={l} selected={sel === l.id} onSelect={() => setSel(l.id)} />)}
+            {data.items.map((l) => <Row key={l.id} lead={l} categories={data.categories} selected={sel === l.id} onSelect={() => setSel(l.id)} />)}
             {!data.items.length && (
               <p className="p-4 text-sm text-muted-foreground">
                 {data.counts.all ? "No leads match these filters." : "No leads yet. They appear when someone messages your WhatsApp number, or add and import them here."}
@@ -252,21 +385,14 @@ function Leads({ brandId, brandName, initialLead }: { brandId: string; brandName
   );
 }
 
-function Row({ lead, selected, onSelect }: { lead: CrmLeadDto; selected: boolean; onSelect: () => void }) {
+function Row({ lead, categories, selected, onSelect }: { lead: CrmLeadDto; categories: CrmCategory[]; selected: boolean; onSelect: () => void }) {
   const closed = lead.stage === "won" || lead.stage === "lost";
   const due = closed ? "none" : followUpDue(lead.followUpOn, localDay());
   return (
     <button onClick={onSelect} className={cn("flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left hover:bg-muted/50", selected && "bg-muted")}>
       <span className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{leadName(lead)}</span>
-        {lead.score != null && (
-          <span
-            title="Lead score: budget fit, timeline, own use, 3BHK, location"
-            className={cn("rounded-full px-1.5 text-[10px] font-semibold", lead.score >= 70 ? "bg-red-500/15 text-red-700 dark:text-red-300" : lead.score >= 40 ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground")}
-          >
-            {lead.score >= 70 ? "🔥 " : ""}{lead.score}
-          </span>
-        )}
+        <TemperatureChip categories={categories} value={lead.temperature} score={lead.score} manual={lead.temperatureManual || lead.scoreManual} />
         {due !== "none" && (
           <span className={cn("text-[11px] font-semibold", due === "overdue" ? "text-destructive" : due === "today" ? "text-lavd" : "text-muted-foreground")}>
             {due === "overdue" ? `Overdue ${dayLabel(lead.followUpOn!)}` : due === "today" ? "Today" : dayLabel(lead.followUpOn!)}

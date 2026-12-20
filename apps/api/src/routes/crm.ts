@@ -39,6 +39,8 @@ const listQuery = brandQuery.extend({
   owner: z.string().min(1).optional(),
   q: z.string().max(120).optional(),
   due: z.enum(CRM_DUE).optional(),
+  temperature: z.string().regex(/^[a-z0-9_]{1,30}$/).optional(),
+  pipelineId: z.string().min(1).max(60).optional(),
   today: z.string().date(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });

@@ -71,10 +71,32 @@ vi.mock("@catgpt/db", async (original) => {
     };
   };
   const prisma: any = Object.fromEntries(
-    ["brand", "user", "crmLead", "crmActivity", "crmInstagramRoute", "whatsappContact", "whatsappNumber", "whatsappMessage", "igAutomationEvent", "socialAccount"].map((name) => [name, table(name)]),
+    ["brand", "user", "crmLead", "crmActivity", "crmInstagramRoute", "whatsappContact", "whatsappNumber", "whatsappMessage", "igAutomationEvent", "socialAccount", "crmSheet", "crmAuditEvent", "crmScoreEvent", "siteVisit"].map((name) => [name, table(name)]),
   );
+  /** The one raw query these paths make: another lead with the same phone (last 10 digits). */
+  prisma.$queryRaw = async (strings: TemplateStringsArray, ...values: any[]) => {
+    if (!strings.join("?").includes('right("phone", 10)')) return [];
+    const [brandId, key, except] = values;
+    const exceptId = except?.values?.[0];
+    return db.t.crmLead!.filter((l) => l.brandId === brandId && l.phone?.slice(-10) === key && l.id !== exceptId).map((l) => ({ id: l.id, number: l.number ?? 0 }));
+  };
   return { ...real, prisma };
 });
+
+/* Scoring, pipelines and automations have their own tests; here they stand still. */
+vi.mock("./intel.js", async () => {
+  const { DEFAULT_PIPELINE_STAGES, crmSettings } = await import("@catgpt/types");
+  const pipeline = { id: "p1", brandId: "b1", name: "Sales pipeline", isDefault: true, position: 0, stages: DEFAULT_PIPELINE_STAGES, createdAt: "", updatedAt: "" };
+  return {
+    brandPipelines: async () => [pipeline],
+    brandSettings: async () => crmSettings(null),
+    defaultPipeline: () => pipeline,
+    prepareBrand: async () => ({ pipelines: [pipeline], settings: crmSettings(null) }),
+    leadAsRow: (l: any) => l,
+    refreshQuietly: async () => {},
+  };
+});
+vi.mock("./automation.js", () => ({ handleLeadEvents: async () => {} }));
 
 const { captureWhatsappLead, syncLeadFromInstagram, syncLeadFromWhatsapp } = await import("./capture.js");
 const { createLead, deleteLead, exportLeads, importLeads, updateLead } = await import("./service.js");
@@ -87,7 +109,7 @@ beforeEach(() => {
   db.t = {
     brand: [{ id: "b1", userId: "owner", workspaceId: null, workspace: null }],
     user: [{ id: "owner", name: "Priya", email: "priya@example.com" }],
-    crmLead: [], crmActivity: [], crmInstagramRoute: [], whatsappContact: [contact()], whatsappNumber: [{ id: "n1", brandId: "b1" }], whatsappMessage: [], igAutomationEvent: [],
+    crmLead: [], crmActivity: [], crmInstagramRoute: [], crmSheet: [], crmAuditEvent: [], crmScoreEvent: [], siteVisit: [], whatsappContact: [contact()], whatsappNumber: [{ id: "n1", brandId: "b1" }], whatsappMessage: [], igAutomationEvent: [],
     socialAccount: [{ id: "ig1", externalAccountId: "me" }],
   };
 });
