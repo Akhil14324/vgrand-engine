@@ -121,3 +121,32 @@ export async function apiStream<E>(path: string, json: unknown, onEvent: (e: E) 
   }
   if (buf.trim()) onEvent(JSON.parse(buf) as E);
 }
+
+/**
+ * Multipart POST with upload progress (0..1) - fetch can't report upload
+ * progress, so big files (creator videos) go through XMLHttpRequest.
+ */
+export async function apiUpload<T>(path: string, form: FormData, onProgress?: (f: number) => void): Promise<T> {
+  const token = tokenGetter ? await tokenGetter() : null;
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}${path}`);
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onerror = () => reject(new ApiRequestError(0, "Upload failed: check your connection and try again"));
+    xhr.onload = () => {
+      type ErrBody = { message?: string; code?: string; details?: unknown };
+      let data: ErrBody | null;
+      try {
+        data = JSON.parse(xhr.responseText) as ErrBody;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as T);
+      else reject(new ApiRequestError(xhr.status, data?.message ?? `${xhr.status} ${xhr.statusText}`, data?.code, data?.details));
+    };
+    xhr.send(form);
+  });
+}
