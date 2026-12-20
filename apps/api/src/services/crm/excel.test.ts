@@ -43,7 +43,7 @@ describe("CRM Excel layout", () => {
     expect(leads!.name).toBe("Leads - V Grand Infra");
     expect(row).toMatchObject({
       Name: "Ramesh", Phone: "+919876543210", Source: "WhatsApp", Stage: "Site visit", Score: 82, Owner: "Ravi",
-      "Follow-up": "2026-12-12", Requirement: "70L · 3 BHK", Added: "2026-12-01", "Last activity": "2026-12-08",
+      "Follow-up 1": "2026-12-12", Requirement: "70L · 3 BHK", Added: "2026-12-01", "Last activity": "2026-12-08",
     });
   });
 

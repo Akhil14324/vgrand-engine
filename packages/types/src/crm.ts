@@ -111,7 +111,9 @@ export const CRM_BASE_COLUMNS: CrmColumn[] = [
   column("stage", "Stage", 120, "select"),
   column("score", "Score", 100, "number"),
   column("owner", "Owner", 130, "select"),
-  column("followUp", "Follow-up", 130, "date"),
+  column("followUp", "Follow-up 1", 130, "date"),
+  column("followUp2", "Follow-up 2", 130, "date"),
+  column("followUp3", "Follow-up 3", 130, "date"),
   column("budget", "Budget", 100),
   column("bhk", "BHK", 80),
   column("location", "Preferred location", 160),
@@ -122,6 +124,12 @@ export const CRM_BASE_COLUMNS: CrmColumn[] = [
 ];
 
 export const isCustomColumn = (key: string) => key.startsWith(CRM_CUSTOM_PREFIX);
+
+/** Built-in date columns for later follow-ups. Only "followUp" (number 1) drives reminders. */
+const CRM_LATER_FOLLOW_UPS = ["followUp2", "followUp3"];
+
+/** Whether a column's values live in the lead's `custom` map: the team's own columns and follow-ups 2 and 3. */
+export const storedInCustom = (key: string) => isCustomColumn(key) || CRM_LATER_FOLLOW_UPS.includes(key);
 
 /**
  * The columns to show for a brand, from whatever was saved: saved order and settings first,
@@ -139,7 +147,8 @@ export function sheetColumns(saved: unknown): CrmColumn[] {
     if (seen.has(c.key)) continue;
     const builtIn = base.get(c.key);
     // A built-in column's kind and choices are fixed; its rules (required, who edits, description) are the team's.
-    if (builtIn) out.push({ ...c, type: builtIn.type, options: [], optionColors: {}, formula: "" });
+    // A layout saved before there were three follow-ups still carries the old default name.
+    if (builtIn) out.push({ ...c, label: c.key === "followUp" && c.label === "Follow-up" ? builtIn.label : c.label, type: builtIn.type, options: [], optionColors: {}, formula: "" });
     else if (isCustomColumn(c.key) && custom < CRM_MAX_CUSTOM_COLUMNS) {
       custom++;
       const choices = CHOICE_TYPES.includes(c.type) ? [...new Set(c.options)] : [];
@@ -155,7 +164,14 @@ export function sheetColumns(saved: unknown): CrmColumn[] {
     } else continue;
     seen.add(c.key);
   }
-  for (const c of CRM_BASE_COLUMNS) if (!seen.has(c.key)) out.push({ ...c });
+  for (const c of CRM_BASE_COLUMNS) {
+    if (seen.has(c.key)) continue;
+    // Later follow-ups sit next to the one before them, also in a layout saved before they existed.
+    const later = CRM_LATER_FOLLOW_UPS.indexOf(c.key);
+    const after = later < 0 ? -1 : out.findIndex((x) => x.key === (later ? CRM_LATER_FOLLOW_UPS[later - 1] : "followUp"));
+    if (after < 0) out.push({ ...c });
+    else out.splice(after + 1, 0, { ...c });
+  }
   return out;
 }
 

@@ -4,6 +4,7 @@ import {
   CRM_PRIORITIES,
   addDays,
   isCustomColumn,
+  storedInCustom,
   isFieldKey,
   isPseudoFilter,
   resolveToken,
@@ -73,7 +74,7 @@ export function columnExpr(key: string, defs: CrmSheetColumnDef[]): Expr | null 
   const builtIn = BUILTIN[key];
   if (builtIn) return builtIn;
   if (isFieldKey(key)) return { sql: Prisma.sql`(l."fields"->>${key})`, type: "text" };
-  if (isCustomColumn(key)) {
+  if (storedInCustom(key)) {
     const e = Prisma.sql`(l."custom"->>${key})`;
     if (def.kind === "formula") return null; // worked out in the browser
     if (def.kind === "number" || def.kind === "currency" || def.kind === "percent" || def.kind === "rating") return { sql: e, type: "num", sort: NUMERIC(e) };

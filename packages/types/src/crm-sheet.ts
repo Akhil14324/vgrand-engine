@@ -7,7 +7,7 @@ import {
   CRM_STAGES,
   customValue,
   fileList,
-  isCustomColumn,
+  storedInCustom,
   splitList,
   type CrmColor,
   type CrmColumn,
@@ -165,7 +165,7 @@ export function sheetColumnDefs(brandColumns: CrmColumn[], ctx: CrmSheetColumnCo
     return d;
   });
   for (const c of brandColumns) {
-    if (!isCustomColumn(c.key)) continue;
+    if (!storedInCustom(c.key)) continue;
     out.push(customDef(c));
   }
   return out;
@@ -359,7 +359,7 @@ function validDay(y: number, m: number, d: number): string | null {
 }
 
 /** Adds days to a YYYY-MM-DD date. */
-export function addDays(day: string, n: number): string {
+function addDays(day: string, n: number): string {
   const t = new Date(`${day}T00:00:00Z`);
   t.setUTCDate(t.getUTCDate() + n);
   return t.toISOString().slice(0, 10);
@@ -571,7 +571,7 @@ export function applySheetValues(row: CrmSheetRowDto, values: Record<string, str
         if (isFieldKey(key)) {
           if (v) next.fields[key] = v;
           else delete next.fields[key];
-        } else if (isCustomColumn(key)) {
+        } else if (storedInCustom(key)) {
           if (v) next.custom[key] = v;
           else delete next.custom[key];
         }

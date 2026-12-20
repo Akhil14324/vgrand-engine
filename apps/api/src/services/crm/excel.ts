@@ -1,4 +1,4 @@
-import { CRM_FIELDS, isCustomColumn, sheetColumns, type CrmColumn, type CrmLeadDto } from "@catgpt/types";
+import { CRM_FIELDS, isCustomColumn, sheetColumns, storedInCustom, type CrmColumn, type CrmLeadDto } from "@catgpt/types";
 import type { XlsxSheet } from "../../lib/xlsx.js";
 import { stageLabel } from "./logic.js";
 
@@ -49,7 +49,7 @@ export const NOTES_IN_ROW = 3;
 export function crmWorkbook(brandName: string, leads: CrmLeadDto[], activities: ExcelActivity[], columns: CrmColumn[] = sheetColumns(null)): XlsxSheet[] {
   // The team's names for the columns, and their own columns before the notes.
   const label = (key: string) => columns.find((c) => c.key === key)!.label;
-  const own = columns.filter((c) => isCustomColumn(c.key));
+  const own = columns.filter((c) => storedInCustom(c.key) && (isCustomColumn(c.key) || leads.some((l) => l.custom[c.key])));
   const byLead = new Map<string, ExcelActivity[]>();
   for (const a of activities) {
     const list = byLead.get(a.leadId);

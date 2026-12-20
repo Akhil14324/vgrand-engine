@@ -5,6 +5,7 @@ import {
   crmSheetViewConfigSchema,
   importableColumns,
   isCustomColumn,
+  storedInCustom,
   isFieldKey,
   parseCustomInput,
   parseSheetInput,
@@ -315,7 +316,7 @@ export function parseValues(values: Record<string, string>, ctx: Ctx, today: str
       case "followUpEvery": input.followUpEveryDays = v === "" ? null : Number(v); break;
       default:
         if (isFieldKey(key)) input.fields = { ...input.fields, [key]: v };
-        else if (isCustomColumn(key)) input.custom = { ...input.custom, [key]: v };
+        else if (storedInCustom(key)) input.custom = { ...input.custom, [key]: v };
     }
   }
   return { input, note, errors, values: clean };

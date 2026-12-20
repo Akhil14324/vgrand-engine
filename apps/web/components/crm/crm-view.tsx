@@ -4,7 +4,8 @@ import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, BarChart3, Copy, Download, FileSpreadsheet, Grid3x3, Instagram, Kanban, LayoutList, Plus, Settings2, Sparkles, Table2, Upload, Users } from "lucide-react";
+import { ArrowLeft, BarChart3, Copy, FileSpreadsheet, Grid3x3, Instagram, Kanban, LayoutList, MoreHorizontal, Plus, Settings2, Sparkles, Table2, Upload, Users } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmCategory, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toaster";
-import { localDay, useCrmLeads, useExportLeads, useExportLeadsXlsx, type CrmFilters } from "@/lib/crm-hooks";
+import { localDay, useCrmLeads, useExportLeadsXlsx, type CrmFilters } from "@/lib/crm-hooks";
 import { useBrands } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { LeadDetail } from "./lead-detail";
@@ -196,7 +197,6 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
   const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
   const [dialog, setDialog] = useState<"settings" | "duplicates" | null>(null);
   const leads = useCrmLeads(brandId, f);
-  const exporter = useExportLeads();
   const excel = useExportLeadsXlsx();
   const [view, setViewState] = useState<View>(savedView);
   const setView = (v: View) => {
@@ -245,25 +245,27 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
               <Table2 className="size-4" /> Table
             </Button>
           </div>
-          <Button size="sm" onClick={() => setPanel(panel === "add" ? null : "add")}><Plus className="size-4" /> Add lead</Button>
           <Button size="sm" variant="outline" onClick={() => setDialog("duplicates")}><Copy className="size-4" /> Duplicates</Button>
           <Button size="sm" variant="outline" onClick={() => setDialog("settings")}><Settings2 className="size-4" /> Settings</Button>
-          {data.canManage && (
-            <>
-              <Button size="sm" variant="outline" onClick={() => setPanel(panel === "import" ? null : "import")}><Upload className="size-4" /> Import</Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={excel.isPending}
-                onClick={() => excel.mutate({ brandId, brandName }, { onError: (e) => toast.error(errText(e, "Excel download failed")) })}
-              >
-                <FileSpreadsheet className="size-4" /> {excel.isPending ? "Preparing…" : "Download Excel"}
-              </Button>
-              <Button size="sm" variant="outline" disabled={exporter.isPending} onClick={() => exporter.mutate(brandId, { onError: (e) => toast.error(errText(e, "Export failed")) })}>
-                <Download className="size-4" /> CSV
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setPanel(panel === "instagram" ? null : "instagram")}><Instagram className="size-4" /> Instagram</Button>
-            </>
+          {(view === "list" || data.canManage) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline"><MoreHorizontal className="size-4" /> More</Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {/* In Table view a lead is added by typing into the empty top row. */}
+                {view === "list" && <DropdownMenuItem onSelect={() => setPanel("add")}><Plus className="size-4" /> Add lead</DropdownMenuItem>}
+                {data.canManage && (
+                  <>
+                    <DropdownMenuItem onSelect={() => setPanel("import")}><Upload className="size-4" /> Import leads</DropdownMenuItem>
+                    <DropdownMenuItem disabled={excel.isPending} onSelect={() => excel.mutate({ brandId, brandName }, { onError: (e) => toast.error(errText(e, "Excel download failed")) })}>
+                      <FileSpreadsheet className="size-4" /> {excel.isPending ? "Preparing…" : "Download Excel"}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setPanel("instagram")}><Instagram className="size-4" /> Instagram</DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       </div>
@@ -279,34 +281,42 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
       {view === "table" ? (
         <div className="space-y-3">
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b p-2">
-              <Input className="max-w-xs flex-1" placeholder="Search name, number or @username" value={f.q} onChange={(e) => set({ q: e.target.value })} />
-              <Select className="w-auto" value={f.stage} onChange={(e) => set({ stage: e.target.value })} aria-label="Stage">
-                <option value="">All stages</option>
-                {CRM_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]} ({data.counts.byStage[s] ?? 0})</option>)}
-              </Select>
-              <Select className="w-auto" value={f.source} onChange={(e) => set({ source: e.target.value })} aria-label="Source">
-                <option value="">All sources</option>
-                {CRM_SOURCES.map((s) => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
-              </Select>
-              <Select className="w-auto" value={f.owner} onChange={(e) => set({ owner: e.target.value })} aria-label="Owner">
-                <option value="">Any owner</option>
-                <option value="none">Unassigned</option>
-                {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </Select>
-              {data.pipelines.length > 1 && (
-                <Select className="w-auto" value={f.pipelineId ?? ""} onChange={(e) => set({ pipelineId: e.target.value })} aria-label="Pipeline">
-                  <option value="">All pipelines</option>
-                  {data.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </Select>
-              )}
-              <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads</span>
-            </div>
-            {data.items.length ? (
-              <LeadTable brandId={brandId} leads={data.items} columns={data.columns} members={data.members} canManage={data.canManage} selected={sel} onOpen={setSel} categories={data.categories} />
-            ) : (
-              <p className="p-4 text-sm text-muted-foreground">{data.counts.all ? "No leads match these filters." : "No leads yet."}</p>
-            )}
+            <LeadTable
+              brandId={brandId}
+              leads={data.items}
+              columns={data.columns}
+              members={data.members}
+              canManage={data.canManage}
+              selected={sel}
+              onOpen={setSel}
+              categories={data.categories}
+              toolbar={
+                <>
+                  <Input className="max-w-xs flex-1" placeholder="Search name, number or @username" value={f.q} onChange={(e) => set({ q: e.target.value })} />
+                  <Select className="w-auto" value={f.stage} onChange={(e) => set({ stage: e.target.value })} aria-label="Stage">
+                    <option value="">All stages</option>
+                    {CRM_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]} ({data.counts.byStage[s] ?? 0})</option>)}
+                  </Select>
+                  <Select className="w-auto" value={f.source} onChange={(e) => set({ source: e.target.value })} aria-label="Source">
+                    <option value="">All sources</option>
+                    {CRM_SOURCES.map((s) => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
+                  </Select>
+                  <Select className="w-auto" value={f.owner} onChange={(e) => set({ owner: e.target.value })} aria-label="Owner">
+                    <option value="">Any owner</option>
+                    <option value="none">Unassigned</option>
+                    {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </Select>
+                  {data.pipelines.length > 1 && (
+                    <Select className="w-auto" value={f.pipelineId ?? ""} onChange={(e) => set({ pipelineId: e.target.value })} aria-label="Pipeline">
+                      <option value="">All pipelines</option>
+                      {data.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </Select>
+                  )}
+                  <span className="ml-auto text-xs text-muted-foreground">{data.total.toLocaleString()} leads</span>
+                </>
+              }
+            />
+            {!data.items.length && <p className="p-4 text-sm text-muted-foreground">{data.counts.all ? "No leads match these filters." : "No leads yet. Type the first one into the empty row."}</p>}
             {pages > 1 && (
               <div className="flex items-center justify-between border-t p-2 text-xs">
                 <Button size="sm" variant="ghost" disabled={f.page <= 1} onClick={() => setF({ ...f, page: f.page - 1 })}>Previous</Button>

@@ -14,6 +14,7 @@ import {
   sheetColumns,
   sheetRawValue,
   stageForBase,
+  storedInCustom,
   toCsv,
   transitionProblem,
   type CrmColumn,
@@ -227,7 +228,7 @@ async function editCustom(
 ): Promise<Record<string, string>> {
   const out = cleanFields(current);
   for (const [key, raw] of Object.entries(edit)) {
-    const col = columns.find((c) => c.key === key && isCustomColumn(c.key));
+    const col = columns.find((c) => c.key === key && storedInCustom(c.key));
     if (!col) throw badRequest("That column no longer exists. Refresh the page.");
     if (col.type === "formula") throw badRequest(`"${col.label}" is worked out from its formula`);
     if (col.readOnly && !via && (out[key] ?? "") !== raw.trim()) throw badRequest(`"${col.label}" is read-only: only imports and automations change it`);
@@ -928,7 +929,7 @@ export async function exportLeads(userId: string, brandId: string): Promise<stri
   const brand = await crmBrand(userId, brandId, { manage: true });
   const [rows, people, columns] = await Promise.all([prisma.crmLead.findMany({ where: { brandId }, orderBy: { createdAt: "asc" } }), members(brand), brandColumns(brandId)]);
   await crmAudit(brandId, userId, "export", rows.length, { format: "csv", scope: "all" });
-  const own = columns.filter((c) => isCustomColumn(c.key));
+  const own = columns.filter((c) => storedInCustom(c.key));
   const label = (key: string) => columns.find((c) => c.key === key)!.label;
   const header = ["name", "phone"].map(label).concat("Instagram", ["source", "stage", "owner", "followUp", ...CRM_FIELDS, "added"].map(label), own.map((c) => c.label));
   return toCsv([

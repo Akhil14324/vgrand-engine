@@ -1153,6 +1153,7 @@ export * from "./ig-performance";
 export * from "./lead-funnel";
 export * from "./seo";
 export * from "./notifications";
+export * from "./posting-tracker";
 export * from "./review-qr";
 export * from "./integrations";
 
@@ -1162,3 +1163,4 @@ export * from "./crm-pipeline";
 export * from "./crm-intel";
 export * from "./crm-automation";
 export * from "./crm-analytics";
+export * from "./creator-strip";

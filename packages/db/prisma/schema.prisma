@@ -37,6 +37,7 @@ model User {
   videoSettings     VideoSettings?
   shortsChannels    ShortsChannel[]
   shortsReels       ShortsReel[]
+  creatorStrips     CreatorStrip[]
   shortsSettings    ShortsSettings?
   shortsReports     ShortsReport[]
   notifications     Notification[]
@@ -78,6 +79,7 @@ model Brand {
   updatedAt           DateTime             @updatedAt
   reelPlanItems       ReelPlanItem[]
   shortsReels         ShortsReel[]
+  creatorStrips       CreatorStrip[]
   crmSheet        CrmSheet?
   crmLeads            CrmLead[]
   crmSavedViews       CrmSavedView[]
@@ -426,6 +428,7 @@ model SocialAccount {
   igRules           IgAutomationRule[]
   igEvents          IgAutomationEvent[]
   crmRoute          CrmInstagramRoute?
+  postingTracker    PostingTracker?
 
   @@unique([workspaceId, userId, platform, externalAccountId])
   @@index([userId])
@@ -2252,4 +2255,53 @@ model ReviewSubmission {
 
   @@index([locationId, createdAt(sort: Desc)])
   @@index([locationId, outcome, status])
+}
+
+/// Daily posting tracker for one Instagram account (Social Calendar). Days are India-time YYYY-MM-DD.
+model PostingTracker {
+  id           String        @id @default(uuid())
+  accountId    String        @unique
+  account      SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  enabled      Boolean       @default(true)
+  nudgeHour    Int           @default(18)
+  startedOn    String
+  lastNudgeOn  String?
+  lastMissedOn String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+/// Creator Strip: a creator's video/image with a brand strip burned in by ffmpeg (Railway, background job).
+model CreatorStrip {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brandId           String?
+  brand             Brand?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  creatorName       String    @default("")
+  /// "video" | "image"
+  mediaKind         String
+  sourceName        String    @default("")
+  sourcePath        String?
+  width             Int?
+  height            Int?
+  durationSec       Float?
+  hasAudio          Boolean   @default(false)
+  /// Validated by creatorStripSettingsSchema (@catgpt/types)
+  settings          Json      @default("{}")
+  /// "draft" | "queued" | "rendering" | "completed" | "failed"
+  status            String    @default("draft")
+  progress          Int       @default(0)
+  error             String?   @db.Text
+  renderCount       Int       @default(0)
+  previewPath       String?
+  filePath          String?
+  outputSizeBytes   Int?
+  outputDurationSec Float?
+  completedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("creator_strips")
 }
