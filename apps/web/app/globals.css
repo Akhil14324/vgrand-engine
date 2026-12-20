@@ -361,3 +361,11 @@
     scroll-behavior: auto;
   }
 }
+
+/* Creator Strip: scrolling ticker preview. */
+@keyframes strip-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.strip-marquee { animation: strip-marquee linear infinite; }
+@media (prefers-reduced-motion: reduce) { .strip-marquee { animation: none; } }
