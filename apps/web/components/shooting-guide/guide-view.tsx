@@ -24,8 +24,8 @@ export function ShootingGuideView() {
         <header className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-4">
           <Button variant="ghost" size="icon" asChild><Link href="/" aria-label="Back to studio"><ArrowLeft /></Link></Button>
           <div className="min-w-0 flex-1">
-            <h1 className="flex items-center gap-1.5 font-display text-lg font-semibold leading-tight tracking-tight"><Clapperboard className="size-5" /> AI Visual Shooting Guide</h1>
-            <p className="truncate text-xs text-muted-foreground">Paste a script, get an animated reference video and a scene-by-scene shooting plan</p>
+            <h1 className="flex items-center gap-1.5 font-display text-lg font-semibold leading-tight tracking-tight"><Clapperboard className="size-5" /> AI Shooting Director</h1>
+            <p className="truncate text-xs text-muted-foreground">Paste a script: get a virtual director with an animated director view, a camera preview and a scene-by-scene shooting plan</p>
           </div>
           <NotificationBell />
         </header>
@@ -54,16 +54,19 @@ function Body() {
   const [stageIdx, setStageIdx] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // the project the user just left with "New guide": the URL still names it until router.replace lands
+  const [left, setLeft] = useState<string | null>(null);
 
   // opening a saved project
   useEffect(() => {
-    if (loaded.data && loaded.data.id !== saved?.id) {
+    if (loaded.data && loaded.data.id !== saved?.id && loaded.data.id !== left) {
       setSaved(loaded.data);
       setGuide(loaded.data.guide);
       setScript(loaded.data.script);
       setNote(null);
     }
-  }, [loaded.data, saved?.id]);
+  }, [loaded.data, saved?.id, left]);
+  useEffect(() => { if (left && openId !== left) setLeft(null); }, [openId, left]);
   useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
 
   async function generate() {
@@ -102,7 +105,7 @@ function Body() {
         onSaved={(d) => { setSaved(d); if (!openId) router.replace(`/tools/shooting-guide?id=${d.id}`); }}
         config={config.data}
         note={note}
-        onBack={() => { setGuide(null); setSaved(null); setNote(null); router.replace("/tools/shooting-guide"); }}
+        onBack={() => { if (openId) setLeft(openId); setGuide(null); setSaved(null); setNote(null); router.replace("/tools/shooting-guide"); }}
       />
     );
   }

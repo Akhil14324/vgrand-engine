@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Captions, Eye, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { formatClock, guideSpeechLang, guideTimeline, guideTotalSec, sceneAt, speechSeconds, type Guide } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
-import { canvasSize, renderGuide } from "@/lib/guide-engine";
+import { renderView, viewSize, VIEW_LABEL, type GuideView } from "@/lib/guide-dual";
 import { cn } from "@/lib/utils";
 
 export interface PlayerState {
@@ -21,6 +21,8 @@ export interface PlayerState {
   setSubs: (v: boolean) => void;
   voice: boolean;
   setVoice: (v: boolean) => void;
+  view: GuideView;
+  setView: (v: GuideView) => void;
 }
 
 /** Playback clock + voice (recorded narration if the scene has it, else the browser's free speech). */
@@ -31,6 +33,7 @@ export function usePlayer(guide: Guide): PlayerState {
   const [hud, setHud] = useState(true);
   const [subs, setSubs] = useState(true);
   const [voice, setVoice] = useState(true);
+  const [view, setView] = useState<GuideView>("dual");
   const raf = useRef(0);
   const last = useRef(0);
   const timeRef = useRef(0);
@@ -104,21 +107,21 @@ export function usePlayer(guide: Guide): PlayerState {
     setPlaying(true);
   }, [total]);
   const pause = useCallback(() => setPlaying(false), []);
-  return { time: Math.min(time, total), playing, total, play, pause, toggle: () => (playing ? pause() : play()), seek, hud, setHud, subs, setSubs, voice, setVoice };
+  return { time: Math.min(time, total), playing, total, play, pause, toggle: () => (playing ? pause() : play()), seek, hud, setHud, subs, setSubs, voice, setVoice, view, setView };
 }
 
 export function PlayerCanvas({ guide, player, className }: { guide: Guide; player: PlayerState; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const size = canvasSize(guide);
+  const size = viewSize(guide, player.view);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const cv = ref.current;
-    if (cv) renderGuide(cv, guide, player.time, { hud: player.hud, subtitles: player.subs }, () => setTick((n) => n + 1));
-  }, [guide, player.time, player.hud, player.subs, tick]);
-  const vh = guide.aspect === "9:16" ? 66 : 58;
+    if (cv) renderView(cv, guide, player.time, { hud: player.hud, subtitles: player.subs }, player.view, () => setTick((n) => n + 1));
+  }, [guide, player.time, player.hud, player.subs, player.view, size.w, size.h, tick]);
+  const vh = 70;
   return (
     <div className={cn("flex justify-center rounded-xl bg-black/90 p-2", className)}>
-      <canvas ref={ref} width={size.w} height={size.h} onClick={player.toggle} className="block h-auto cursor-pointer rounded-lg bg-white" style={{ width: `min(100%, calc(${vh}vh * ${size.w / size.h}))`, aspectRatio: `${size.w}/${size.h}` }} aria-label="Animated shooting guide preview" />
+      <canvas ref={ref} width={size.w} height={size.h} onClick={player.toggle} className="block h-auto cursor-pointer rounded-lg bg-white" style={{ width: `min(100%, calc(${vh}vh * ${size.w / size.h}))`, aspectRatio: `${size.w}/${size.h}` }} aria-label="Animated shooting guide: director view and camera preview" />
     </div>
   );
 }
@@ -136,6 +139,11 @@ export function PlayerControls({ guide, player, selected, onSelect }: { guide: G
         <Button size="icon" variant={player.voice ? "secondary" : "ghost"} onClick={() => player.setVoice(!player.voice)} aria-label="Toggle voiceover" title="Voiceover">{player.voice ? <Volume2 /> : <VolumeX />}</Button>
         <Button size="icon" variant={player.subs ? "secondary" : "ghost"} onClick={() => player.setSubs(!player.subs)} aria-label="Toggle subtitles" title="Subtitles"><Captions /></Button>
         <Button size="icon" variant={player.hud ? "secondary" : "ghost"} onClick={() => player.setHud(!player.hud)} aria-label="Toggle director overlay" title="Director overlay (camera info, plan view)"><Eye /></Button>
+      </div>
+      <div className="flex gap-1" role="group" aria-label="Choose the view">
+        {(["dual", "director", "camera"] as GuideView[]).map((v) => (
+          <Button key={v} size="sm" variant={player.view === v ? "default" : "outline"} className="h-7 flex-1 px-2 text-xs" onClick={() => player.setView(v)}>{VIEW_LABEL[v]}</Button>
+        ))}
       </div>
       <div className="flex h-9 gap-0.5" role="list" aria-label="Scene timeline">
         {guide.scenes.map((s, i) => (

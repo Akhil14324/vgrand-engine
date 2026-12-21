@@ -59,7 +59,7 @@ export function InputPanel({ value, onChange, config, busy, stage, onGenerate, e
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <label htmlFor="guide-script" className="text-sm font-semibold">Video script</label>
             <span className="text-xs text-muted-foreground">{words} words{words ? `, about ${Math.round(speechSeconds(value.script))} s spoken` : ""}</span>
-            <div className="ml-auto flex gap-1.5">
+            <div className="ml-auto flex flex-wrap justify-end gap-1.5">
               {SAMPLE_SCRIPTS.map((s) => <Button key={s.label} type="button" size="sm" variant="ghost" onClick={() => set({ script: s.script })}>{s.label}</Button>)}
             </div>
           </div>
@@ -126,7 +126,7 @@ export function InputPanel({ value, onChange, config, busy, stage, onGenerate, e
 
         {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">{error}</div>}
         <Button size="lg" className="w-full" onClick={onGenerate} disabled={busy || value.script.trim().length < 20}>
-          {busy ? <><Loader2 className="animate-spin" /> {stage}</> : <><Sparkles /> Generate Visual Shooting Guide</>}
+          {busy ? <><Loader2 className="animate-spin" /> {stage}</> : <><Sparkles /> Direct my shoot</>}
         </Button>
       </Card>
     </div>

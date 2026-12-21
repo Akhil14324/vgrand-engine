@@ -8,27 +8,25 @@
  * storyboard frames and the MP4 export, so they always match.
  */
 import {
-  ASPECT_SIZE, ANGLE_LABEL, MOVE_LABEL, SHOT_LABEL, SHOT_ZOOM, formatClock, guideTimeline, sceneAt,
-  type CameraMove, type CameraPosition, type Guide, type GuideCharacter, type GuideOverlay, type GuideScene, type LocationType, type PropIcon, type TimeOfDay,
+  ASPECT_SIZE, SHOT_ZOOM, actorPosAt, formatClock, guideLang, guideTimeline, labelsFor, sceneAt,
+  type CameraMove, type Guide, type GuideCharacter, type GuideOverlay, type GuideScene, type LocationType, type TimeOfDay,
 } from "@catgpt/types";
+import { ACCENT, FONT, HAIR, INK, LW, PANTS, SHIRT, SKIN, arrow, box, chip, circle, clamp, drawIcon, ease, easeOut, lerp, poly, rr, wrap, type Ctx } from "./guide-draw";
+import { drawTopView } from "./guide-director";
 
 export interface RenderOpts {
   /** Director overlay: shot chips, camera arrows, plan-view map, actor note. */
   hud: boolean;
   subtitles: boolean;
+  /** Show the small plan-view inset in the director overlay (default true; off when the full director view is beside it). */
+  inset?: boolean;
 }
 
-const ACCENT = "#ff7a3d";
-const INK = "#1f2937";
-const FONT = "'Inter', 'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Telugu', 'Noto Sans Tamil', system-ui, sans-serif";
-const LW = 1000;
 /** Camera magnification of the scene being drawn, so labels keep one readable size. */
 let curZoom = 1;
+/** Label language of the guide being drawn. */
+let curLang: "en" | "te" = "en";
 
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
-const easeOut = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 
 /* ------------------------------- image cache ------------------------------- */
 
@@ -59,64 +57,6 @@ export async function preloadGuideImages(g: Guide): Promise<void> {
 
 /* --------------------------------- helpers --------------------------------- */
 
-type Ctx = CanvasRenderingContext2D;
-
-function rr(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
-  const rad = Math.min(r, w / 2, h / 2);
-  c.beginPath();
-  c.moveTo(x + rad, y);
-  c.arcTo(x + w, y, x + w, y + h, rad);
-  c.arcTo(x + w, y + h, x, y + h, rad);
-  c.arcTo(x, y + h, x, y, rad);
-  c.arcTo(x, y, x + w, y, rad);
-  c.closePath();
-}
-function box(c: Ctx, x: number, y: number, w: number, h: number, fill: string, r = 0, stroke?: string) {
-  c.fillStyle = fill;
-  if (r) {
-    rr(c, x, y, w, h, r);
-    c.fill();
-    if (stroke) {
-      c.strokeStyle = stroke;
-      c.lineWidth = 2;
-      c.stroke();
-    }
-  } else {
-    c.fillRect(x, y, w, h);
-    if (stroke) {
-      c.strokeStyle = stroke;
-      c.lineWidth = 2;
-      c.strokeRect(x, y, w, h);
-    }
-  }
-}
-function circle(c: Ctx, x: number, y: number, r: number, fill: string) {
-  c.fillStyle = fill;
-  c.beginPath();
-  c.arc(x, y, r, 0, Math.PI * 2);
-  c.fill();
-}
-function poly(c: Ctx, pts: number[][], fill: string) {
-  c.fillStyle = fill;
-  c.beginPath();
-  pts.forEach((p, i) => (i ? c.lineTo(p[0]!, p[1]!) : c.moveTo(p[0]!, p[1]!)));
-  c.closePath();
-  c.fill();
-}
-function wrap(c: Ctx, text: string, maxW: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = "";
-  for (const w of words) {
-    const test = line ? `${line} ${w}` : w;
-    if (c.measureText(test).width > maxW && line) {
-      lines.push(line);
-      line = w;
-    } else line = test;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
 
 /* ------------------------------- backgrounds -------------------------------- */
 
@@ -313,6 +253,35 @@ const BG: Record<LocationType, (c: Ctx, h: number, tod: TimeOfDay) => void> = {
     box(c, 690, h + 54, 8, 30, "#444");
     box(c, 780, h + 54, 8, 30, "#444");
   },
+  hospital(c, h, tod) {
+    wall(c, h, "#eef5f6", "#c5d1d6", tod);
+    box(c, -LW, h - 120, LW * 3, 14, "#7ccbc0");
+    box(c, 430, h - 400, 140, 140, "#fff", 18, "#ef4444");
+    box(c, 478, h - 388, 44, 116, "#ef4444", 6);
+    box(c, 442, h - 352, 116, 44, "#ef4444", 6);
+    box(c, 60, h - 110, 340, 100, "#fff", 14, "#b6c4cb");
+    box(c, 60, h - 170, 56, 160, "#cfe3ea", 10);
+    box(c, 130, h - 140, 120, 40, "#e6f2f5", 14);
+    box(c, 70, h - 12, 16, 44, "#78909c");
+    box(c, 374, h - 12, 16, 44, "#78909c");
+    box(c, 700, h - 310, 170, 120, "#263238", 10);
+    box(c, 712, h - 298, 146, 96, "#052e1c", 6);
+    c.strokeStyle = "#4ade80";
+    c.lineWidth = 4;
+    c.beginPath();
+    for (let i = 0; i < 12; i++) {
+      const x = 722 + i * 11;
+      const y = h - 250 + (i % 6 === 2 ? -36 : i % 6 === 3 ? 22 : 0);
+      if (i) c.lineTo(x, y);
+      else c.moveTo(x, y);
+    }
+    c.stroke();
+    box(c, 780, h - 190, 12, 190, "#78909c");
+    box(c, 740, h - 6, 92, 12, "#78909c", 5);
+    box(c, 560, h - 250, 4, 250, "#b0bec5");
+    box(c, 520, h - 250, 90, 5, "#b0bec5");
+    circle(c, 565, h - 220, 16, "rgba(186,230,253,0.9)");
+  },
   store(c, h, tod) {
     wall(c, h, "#f3efe9", "#c8c0b4", tod);
     for (let r = 0; r < 3; r++) {
@@ -326,61 +295,9 @@ const BG: Record<LocationType, (c: Ctx, h: number, tod: TimeOfDay) => void> = {
   },
 };
 
-/* ---------------------------------- icons ---------------------------------- */
-
-/** Draws a prop centred on (x, y), about `s` px tall. */
-function drawIcon(c: Ctx, icon: PropIcon, x: number, y: number, s: number) {
-  c.save();
-  c.translate(x, y);
-  c.scale(s / 100, s / 100);
-  c.lineCap = "round";
-  c.lineJoin = "round";
-  const f = (col: string) => (c.fillStyle = col);
-  switch (icon) {
-    case "phone": box(c, -22, -48, 44, 96, "#1f2937", 10); box(c, -17, -40, 34, 78, "#60a5fa", 4); break;
-    case "camera": box(c, -50, -28, 100, 60, "#374151", 10); circle(c, 0, 2, 22, "#111827"); circle(c, 0, 2, 12, "#60a5fa"); box(c, -36, -40, 28, 14, "#374151", 4); break;
-    case "tripod": c.strokeStyle = "#374151"; c.lineWidth = 7; c.beginPath(); c.moveTo(0, -20); c.lineTo(-38, 50); c.moveTo(0, -20); c.lineTo(38, 50); c.moveTo(0, -20); c.lineTo(0, 50); c.stroke(); box(c, -32, -48, 64, 32, "#111827", 8); circle(c, 8, -32, 9, "#60a5fa"); break;
-    case "ring_light": c.strokeStyle = "#fde68a"; c.lineWidth = 12; c.beginPath(); c.arc(0, -16, 30, 0, 7); c.stroke(); c.strokeStyle = "#374151"; c.lineWidth = 6; c.beginPath(); c.moveTo(0, 14); c.lineTo(0, 50); c.moveTo(-26, 50); c.lineTo(26, 50); c.stroke(); break;
-    case "mic": box(c, -12, -46, 24, 52, "#374151", 12); c.strokeStyle = "#374151"; c.lineWidth = 6; c.beginPath(); c.arc(0, 4, 24, 0, Math.PI); c.stroke(); box(c, -3, 28, 6, 22, "#374151"); break;
-    case "laptop": box(c, -44, -34, 88, 56, "#374151", 6); box(c, -38, -28, 76, 44, "#93c5fd", 3); box(c, -56, 22, 112, 10, "#9ca3af", 5); break;
-    case "tv": box(c, -54, -40, 108, 68, "#111827", 6); box(c, -48, -34, 96, 56, "#38bdf8", 3); box(c, -16, 28, 32, 6, "#6b7280"); box(c, -28, 34, 56, 6, "#6b7280", 3); break;
-    case "whiteboard": box(c, -56, -42, 112, 80, "#fff", 4, "#9ca3af"); c.strokeStyle = "#ef4444"; c.lineWidth = 4; c.beginPath(); c.moveTo(-40, -20); c.lineTo(10, -20); c.moveTo(-40, -4); c.lineTo(30, -4); c.moveTo(-40, 12); c.lineTo(-5, 12); c.stroke(); break;
-    case "chart": box(c, -46, -44, 92, 88, "#fff", 8, "#d1d5db"); for (let i = 0; i < 4; i++) box(c, -34 + i * 20, 30 - (i + 1) * 17, 14, (i + 1) * 17, i === 3 ? "#10b981" : "#60a5fa", 2); break;
-    case "document": box(c, -32, -46, 64, 92, "#fff", 4, "#9ca3af"); c.strokeStyle = "#9ca3af"; c.lineWidth = 3; for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(-20, -28 + i * 14); c.lineTo(20, -28 + i * 14); c.stroke(); } break;
-    case "key": circle(c, -20, 0, 20, "#f59e0b"); circle(c, -20, 0, 8, "#fff"); box(c, -4, -6, 52, 12, "#f59e0b", 4); box(c, 30, 4, 8, 16, "#f59e0b"); box(c, 42, 4, 8, 12, "#f59e0b"); break;
-    case "house": poly(c, [[-50, -6], [0, -50], [50, -6]], "#dc2626"); box(c, -38, -6, 76, 50, "#fde68a"); box(c, -10, 14, 20, 30, "#92400e"); break;
-    case "building": box(c, -34, -50, 68, 100, "#93a3b8", 4); for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) box(c, -26 + j * 20, -42 + i * 22, 12, 14, "#fef3c7", 2); break;
-    case "car": box(c, -52, -6, 104, 32, "#ef4444", 10); box(c, -30, -30, 60, 28, "#ef4444", 10); box(c, -22, -26, 20, 18, "#bae6fd", 3); box(c, 2, -26, 20, 18, "#bae6fd", 3); circle(c, -28, 28, 12, "#111827"); circle(c, 28, 28, 12, "#111827"); break;
-    case "couch": box(c, -52, -10, 104, 40, "#6f8fb5", 12); box(c, -44, -34, 88, 34, "#7fa1c8", 12); box(c, -58, -14, 18, 40, "#5d7da3", 8); box(c, 40, -14, 18, 40, "#5d7da3", 8); break;
-    case "chair": box(c, -22, -44, 44, 46, "#92400e", 6); box(c, -26, 0, 52, 12, "#a16207", 4); box(c, -22, 12, 8, 36, "#78350f"); box(c, 14, 12, 8, 36, "#78350f"); break;
-    case "table": box(c, -52, -10, 104, 12, "#92400e", 4); box(c, -44, 2, 10, 46, "#78350f"); box(c, 34, 2, 10, 46, "#78350f"); break;
-    case "bed": box(c, -52, -8, 104, 36, "#818cf8", 8); box(c, -52, -34, 18, 62, "#6366f1", 4); box(c, -28, -16, 34, 16, "#fff", 8); box(c, -52, 28, 8, 18, "#444"); box(c, 44, 28, 8, 18, "#444"); break;
-    case "plant": box(c, -18, 14, 36, 34, "#c2410c", 6); for (const [a, l] of [[-0.8, 40], [-0.3, 50], [0.3, 46], [0.8, 38]] as number[][]) { c.fillStyle = "#16a34a"; c.beginPath(); c.ellipse(Math.sin(a!) * l! * 0.5, 10 - Math.cos(a!) * l! * 0.6, 10, l! * 0.5, a!, 0, 7); c.fill(); } break;
-    case "lamp": box(c, -3, -10, 6, 56, "#4b5563"); box(c, -22, 44, 44, 6, "#4b5563", 3); poly(c, [[-28, -10], [28, -10], [16, -46], [-16, -46]], "#fde68a"); break;
-    case "coffee": box(c, -24, -22, 40, 50, "#fff", 8, "#9ca3af"); c.strokeStyle = "#9ca3af"; c.lineWidth = 6; c.beginPath(); c.arc(20, 4, 12, -1.5, 1.5); c.stroke(); box(c, -24, -22, 40, 12, "#92400e", 4); break;
-    case "box": box(c, -36, -30, 72, 64, "#d9a566", 4, "#a9763c"); box(c, -8, -30, 16, 64, "#e8c28f"); break;
-    case "bag": box(c, -32, -22, 64, 70, ACCENT, 8); c.strokeStyle = "#7c2d12"; c.lineWidth = 6; c.beginPath(); c.arc(0, -22, 16, Math.PI, 0); c.stroke(); break;
-    case "sign": box(c, -4, -10, 8, 58, "#6b7280"); box(c, -44, -48, 88, 44, ACCENT, 8); box(c, -32, -38, 64, 6, "#fff", 3); box(c, -32, -26, 44, 6, "#fff", 3); break;
-    case "money": circle(c, 0, 0, 40, "#fbbf24"); circle(c, 0, 0, 30, "#f59e0b"); c.fillStyle = "#fff"; c.font = `bold 44px ${FONT}`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("$", 0, 3); break;
-    case "pin": poly(c, [[0, 48], [-26, -8], [26, -8]], "#ef4444"); circle(c, 0, -14, 28, "#ef4444"); circle(c, 0, -14, 11, "#fff"); break;
-    case "heart": f("#ec4899"); c.beginPath(); c.moveTo(0, 40); c.bezierCurveTo(-60, -4, -30, -50, 0, -18); c.bezierCurveTo(30, -50, 60, -4, 0, 40); c.fill(); break;
-    case "star": f("#fbbf24"); c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5; const r = i % 2 ? 20 : 46; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); } c.closePath(); c.fill(); break;
-    case "check": circle(c, 0, 0, 42, "#22c55e"); c.strokeStyle = "#fff"; c.lineWidth = 10; c.beginPath(); c.moveTo(-18, 2); c.lineTo(-4, 16); c.lineTo(20, -14); c.stroke(); break;
-    case "clock": circle(c, 0, 0, 42, "#fff"); c.strokeStyle = "#111827"; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, 42, 0, 7); c.moveTo(0, 0); c.lineTo(0, -26); c.moveTo(0, 0); c.lineTo(18, 8); c.stroke(); break;
-    case "door": box(c, -30, -50, 60, 100, "#92400e", 6); circle(c, 18, 4, 5, "#fbbf24"); box(c, -20, -40, 40, 34, "#78350f", 3); break;
-    case "window": box(c, -38, -38, 76, 76, "#bae6fd", 4, "#fff"); box(c, -3, -38, 6, 76, "#fff"); box(c, -38, -3, 76, 6, "#fff"); break;
-    case "tree": box(c, -7, 10, 14, 40, "#7a5233"); circle(c, 0, -14, 36, "#3fa35a"); circle(c, -22, 0, 24, "#3fa35a"); circle(c, 22, 0, 24, "#3fa35a"); break;
-    case "logo": circle(c, 0, 0, 44, ACCENT); c.fillStyle = "#fff"; c.font = `bold 44px ${FONT}`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("B", 0, 3); break;
-  }
-  c.restore();
-}
 
 /* --------------------------------- people ---------------------------------- */
 
-const SKIN = ["#f1c9a5", "#e0ac85", "#c68863", "#8d5a3c", "#f6d5b8", "#b87a52", "#d9a07a", "#6f4a30"];
-const HAIR = ["#2b1d14", "#4a2f1d", "#111111", "#7a4b21", "#2b2b3a", "#5a3a2a", "#1a1a1a", "#8a5a2b"];
-const SHIRT = ["#ff7a3d", "#3b82f6", "#10b981", "#a855f7", "#ef4444", "#14b8a6", "#f59e0b", "#6366f1"];
-const PANTS = ["#374151", "#1e3a5f", "#4b3b2a", "#2f3e46", "#3f3f46", "#27374d", "#4a4036", "#1f2937"];
 
 interface Pose { armR: [number, number]; armL: [number, number]; legPhase: number; bob: number; head: number; mouth: boolean; sitting?: boolean; phone?: boolean; eyes?: number }
 
@@ -425,8 +342,9 @@ function drawPerson(c: Ctx, ch: GuideCharacter, x: number, feetY: number, h: num
   const side = ch.facing === "camera" ? 0 : 1;
   const k = h / 100;
   const skin = SKIN[ch.look % 8]!;
-  const shirt = SHIRT[ch.look % 8]!;
-  const pants = PANTS[ch.look % 8]!;
+  const outfit = ch.outfit;
+  const shirt = outfit === "doctor" ? "#f8fafc" : outfit === "nurse" ? "#5eead4" : outfit === "patient" ? "#93c5fd" : outfit === "suit" ? "#334155" : SHIRT[ch.look % 8]!;
+  const pants = outfit === "doctor" || outfit === "suit" ? "#1f2937" : outfit === "nurse" ? "#2dd4bf" : outfit === "patient" ? "#bfdbfe" : PANTS[ch.look % 8]!;
   c.save();
   c.translate(x, feetY);
   // shadow
@@ -453,6 +371,23 @@ function drawPerson(c: Ctx, ch: GuideCharacter, x: number, feetY: number, h: num
   rr(c, -15 * k, shoulderY - 2 * k, 30 * k, 40 * k, 9 * k);
   c.fillStyle = shirt;
   c.fill();
+  if (outfit === "doctor") {
+    c.strokeStyle = "#cbd5e1";
+    c.lineWidth = 2 * k;
+    c.beginPath();
+    c.moveTo(-6 * k, shoulderY - 1 * k);
+    c.lineTo(0, shoulderY + 14 * k);
+    c.lineTo(6 * k, shoulderY - 1 * k);
+    c.stroke();
+    c.strokeStyle = "#374151";
+    c.lineWidth = 2.4 * k;
+    c.beginPath();
+    c.arc(0, shoulderY + 4 * k, 9 * k, 0.2, Math.PI - 0.2);
+    c.stroke();
+    circle(c, 8 * k, shoulderY + 20 * k, 3.4 * k, "#9ca3af");
+  } else if (outfit === "suit") {
+    poly(c, [[-3 * k, shoulderY], [3 * k, shoulderY], [4 * k, shoulderY + 22 * k], [0, shoulderY + 27 * k], [-4 * k, shoulderY + 22 * k]], "#ef4444");
+  } else if (outfit === "nurse") box(c, -4 * k, shoulderY + 8 * k, 8 * k, 8 * k, "#fff", 2 * k);
   // back arm, torso, front arm
   const armW = 8 * k;
   limb(c, -14 * k, shoulderY + 6 * k, 18 * k, 18 * k, p.armL[0] * (ch.facing === "camera" ? -1 : dir), p.armL[1] * dir, armW, shirt, skin);
@@ -509,12 +444,7 @@ function drawPerson(c: Ctx, ch: GuideCharacter, x: number, feetY: number, h: num
 
 interface Cam { z: number; cx: number; cy: number; rot: number }
 
-function actorPos(ch: GuideCharacter, p: number): { x: number; y: number } {
-  const e = ease(p);
-  const tx = ch.action === "walk" || ch.toX !== null ? ch.toX ?? ch.x : ch.x;
-  const ty = ch.toY ?? ch.y;
-  return { x: lerp(ch.x, tx, e), y: lerp(ch.y, ty, e) };
-}
+const actorPos = actorPosAt;
 
 function focusPoint(s: GuideScene, p: number, lh: number): { x: number; y: number } {
   if (s.camera.focusX !== null && s.camera.focusY !== null) return { x: s.camera.focusX * LW, y: s.camera.focusY * lh };
@@ -626,27 +556,6 @@ function drawWorld(c: Ctx, s: GuideScene, local: number, lh: number, hud: boolea
   }
 }
 
-function arrow(c: Ctx, x1: number, y1: number, x2: number, y2: number, col: string, w: number, dashed = false) {
-  const a = Math.atan2(y2 - y1, x2 - x1);
-  c.save();
-  c.strokeStyle = col;
-  c.fillStyle = col;
-  c.lineWidth = w;
-  c.lineCap = "round";
-  if (dashed) c.setLineDash([w * 2, w * 1.6]);
-  c.beginPath();
-  c.moveTo(x1, y1);
-  c.lineTo(x2 - Math.cos(a) * w * 2, y2 - Math.sin(a) * w * 2);
-  c.stroke();
-  c.setLineDash([]);
-  c.beginPath();
-  c.moveTo(x2, y2);
-  c.lineTo(x2 - Math.cos(a - 0.45) * w * 3.2, y2 - Math.sin(a - 0.45) * w * 3.2);
-  c.lineTo(x2 - Math.cos(a + 0.45) * w * 3.2, y2 - Math.sin(a + 0.45) * w * 3.2);
-  c.closePath();
-  c.fill();
-  c.restore();
-}
 
 /* --------------------------------- overlays -------------------------------- */
 
@@ -722,16 +631,6 @@ function drawSubtitle(c: Ctx, text: string, lh: number) {
 
 /* ----------------------------------- HUD ----------------------------------- */
 
-function chip(c: Ctx, text: string, x: number, y: number, fill: string, fg = "#fff", size = 22) {
-  c.font = `700 ${size}px ${FONT}`;
-  c.textAlign = "left";
-  c.textBaseline = "middle";
-  const w = c.measureText(text).width + 22;
-  box(c, x, y, w, size + 14, fill, (size + 14) / 2);
-  c.fillStyle = fg;
-  c.fillText(text, x + 11, y + (size + 14) / 2 + 1);
-  return w;
-}
 
 function moveArrows(c: Ctx, m: CameraMove, lh: number, local: number) {
   const cx = LW / 2;
@@ -774,113 +673,7 @@ function moveArrows(c: Ctx, m: CameraMove, lh: number, local: number) {
   c.restore();
 }
 
-const POS_VEC: Record<CameraPosition, [number, number]> = { front: [0, 1], front_left: [-0.7, 0.7], front_right: [0.7, 0.7], side_left: [-1, 0], side_right: [1, 0], behind: [0, -1] };
-
-function drawMap(c: Ctx, s: GuideScene, local: number, lh: number, x: number, y: number, w: number, hh: number) {
-  c.save();
-  rr(c, x, y, w, hh, 14);
-  c.fillStyle = "rgba(15,23,42,0.82)";
-  c.fill();
-  c.clip();
-  // stage floor
-  const pad = 10;
-  const fx = x + pad;
-  const fy = y + pad + 16;
-  const fw = w - pad * 2;
-  const fh = hh - pad * 2 - 16;
-  box(c, fx, fy, fw, fh, "#e2e8f0", 6);
-  c.fillStyle = "#475569";
-  c.font = `700 12px ${FONT}`;
-  c.textAlign = "left";
-  c.textBaseline = "middle";
-  c.fillText("PLAN VIEW", x + pad, y + 15);
-  const p = clamp(local / s.durationSec, 0, 1);
-  const e = ease(p);
-  const mx = (nx: number) => fx + clamp(nx, -0.2, 1.2) * fw;
-  const my = (ny: number) => fy + clamp((ny - 0.35) / 0.65, -0.25, 1.25) * fh;
-  for (const pr of s.propIcons) box(c, mx(pr.x) - 7, my(pr.y) - 7, 14, 14, "#94a3b8", 3);
-  let sx = 0;
-  let sy = 0;
-  const people = s.characters.length ? s.characters : [];
-  for (const ch of people) {
-    const a = actorPos(ch, p);
-    sx += a.x;
-    sy += a.y;
-    if (ch.toX !== null) arrow(c, mx(ch.x), my(ch.y), mx(ch.toX), my(ch.toY ?? ch.y), "rgba(255,122,61,0.8)", 2, true);
-    circle(c, mx(a.x), my(a.y), 8, SHIRT[ch.look % 8]!);
-    c.strokeStyle = "#0f172a";
-    c.lineWidth = 2;
-    c.beginPath();
-    c.arc(mx(a.x), my(a.y), 8, 0, 7);
-    c.stroke();
-  }
-  const n = Math.max(1, people.length);
-  const sub = people.length ? { x: sx / n, y: sy / n } : { x: s.camera.focusX ?? 0.5, y: s.camera.focusY ?? 0.65 };
-  const vec = POS_VEC[s.camera.position];
-  const baseD = { extreme_wide: 0.8, wide: 0.7, full: 0.58, medium: 0.46, medium_close: 0.38, close_up: 0.3, extreme_close_up: 0.24, over_shoulder: 0.34, pov: 0.14, insert: 0.26 }[s.camera.shot];
-  const m = s.camera.move;
-  let d = baseD;
-  let ang = 0;
-  let lat = 0;
-  if (m === "push_in") d = baseD * (1.15 - 0.3 * e);
-  if (m === "pull_out") d = baseD * (0.85 + 0.3 * e);
-  if (m === "orbit") ang = (e - 0.5) * 1.3;
-  if (m === "track_left") lat = (0.5 - e) * 0.4;
-  if (m === "track_right") lat = (e - 0.5) * 0.4;
-  if (m === "handheld") lat = Math.sin(local * 5) * 0.012;
-  const vx = vec[0] * Math.cos(ang) - vec[1] * Math.sin(ang);
-  const vy = vec[0] * Math.sin(ang) + vec[1] * Math.cos(ang);
-  const px = -vy;
-  const py = vx;
-  const camX = sub.x + (vx * d * 0.9) + px * lat;
-  const camY = sub.y + vy * d * 0.9 + py * lat;
-  const camSx = mx(camX);
-  const camSy = my(camY);
-  // look direction
-  let look = Math.atan2(my(sub.y) - camSy, mx(sub.x) - camSx);
-  if (m === "pan_left") look -= (0.5 - e) * 0.9 * -1 * -1 + 0;
-  if (m === "pan_right") look += (e - 0.5) * 0.9;
-  if (m === "pan_left") look = Math.atan2(my(sub.y) - camSy, mx(sub.x) - camSx) - (e - 0.5) * 0.9;
-  if (m === "whip_pan") look += (p > 0.75 ? 0.7 : 0);
-  const fov = 0.55 / Math.max(0.8, SHOT_ZOOM[s.camera.shot]) + 0.18;
-  // path arrow of the camera move
-  if (m === "push_in" || m === "pull_out" || m === "track_left" || m === "track_right" || m === "orbit") {
-    const e0 = 0;
-    const e1 = 1;
-    const at = (ee: number) => {
-      let dd = baseD;
-      let aa = 0;
-      let ll = 0;
-      if (m === "push_in") dd = baseD * (1.15 - 0.3 * ee);
-      if (m === "pull_out") dd = baseD * (0.85 + 0.3 * ee);
-      if (m === "orbit") aa = (ee - 0.5) * 1.3;
-      if (m === "track_left") ll = (0.5 - ee) * 0.4;
-      if (m === "track_right") ll = (ee - 0.5) * 0.4;
-      const ax = vec[0] * Math.cos(aa) - vec[1] * Math.sin(aa);
-      const ay = vec[0] * Math.sin(aa) + vec[1] * Math.cos(aa);
-      return [mx(sub.x + ax * dd * 0.9 + -ay * ll), my(sub.y + ay * dd * 0.9 + ax * ll)] as const;
-    };
-    const a = at(e0);
-    const b = at(e1);
-    arrow(c, a[0], a[1], b[0], b[1], "#38bdf8", 2.5, true);
-  }
-  c.save();
-  c.translate(camSx, camSy);
-  c.rotate(look);
-  c.fillStyle = "rgba(56,189,248,0.28)";
-  c.beginPath();
-  c.moveTo(0, 0);
-  c.lineTo(fw * 0.5, -fw * 0.5 * Math.tan(fov));
-  c.lineTo(fw * 0.5, fw * 0.5 * Math.tan(fov));
-  c.closePath();
-  c.fill();
-  box(c, -8, -6, 16, 12, "#0ea5e9", 3);
-  box(c, 6, -4, 7, 8, "#0369a1", 2);
-  c.restore();
-  c.restore();
-}
-
-function drawHud(c: Ctx, g: Guide, s: GuideScene, index: number, local: number, tStart: number, lh: number) {
+function drawHud(c: Ctx, g: Guide, s: GuideScene, index: number, local: number, tStart: number, lh: number, inset: boolean) {
   // viewfinder corners
   c.save();
   c.strokeStyle = "rgba(255,255,255,0.9)";
@@ -909,7 +702,7 @@ function drawHud(c: Ctx, g: Guide, s: GuideScene, index: number, local: number, 
   // top chips
   let x = 44;
   const y = 44;
-  x += chip(c, `SCENE ${index + 1}/${g.scenes.length}`, x, y, ACCENT) + 8;
+  x += chip(c, `${labelsFor(curLang).ui.scene.toUpperCase()} ${index + 1}/${g.scenes.length}`, x, y, ACCENT) + 8;
   x += chip(c, formatClock(tStart + local), x, y, "rgba(17,24,39,0.82)") + 8;
   if (Math.floor(local * 2) % 2 === 0) circle(c, LW - 62, y + 18, 9, "#ef4444");
   c.font = `800 20px ${FONT}`;
@@ -919,11 +712,12 @@ function drawHud(c: Ctx, g: Guide, s: GuideScene, index: number, local: number, 
   c.fillText("REC", LW - 80, y + 19);
   let x2 = 44;
   const y2 = y + 52;
-  for (const t of [SHOT_LABEL[s.camera.shot], ANGLE_LABEL[s.camera.angle], MOVE_LABEL[s.camera.move]]) x2 += chip(c, t, x2, y2, "rgba(14,165,233,0.92)", "#fff", 19) + 6;
+  const LB = labelsFor(curLang);
+  for (const t of [LB.shot[s.camera.shot], LB.angle[s.camera.angle], LB.move[s.camera.move]]) x2 += chip(c, t, x2, y2, "rgba(14,165,233,0.92)", "#fff", 19) + 6;
   // map
   const mw = LW * 0.27;
   const mh = Math.min(lh * 0.2, mw * 0.82);
-  drawMap(c, s, local, lh, LW - mw - 30, 118, mw, mh);
+  if (inset) drawTopView(c, g, s, local, { x: LW - mw - 30, y: 118, w: mw, h: mh }, false);
   // actor note for the first seconds
   if (s.actorActions && local < Math.min(4.5, s.durationSec - 0.2)) {
     c.save();
@@ -931,7 +725,7 @@ function drawHud(c: Ctx, g: Guide, s: GuideScene, index: number, local: number, 
     c.font = `600 22px ${FONT}`;
     c.textAlign = "left";
     c.textBaseline = "middle";
-    const lines = wrap(c, `ACTOR: ${s.actorActions}`, LW * 0.5).slice(0, 3);
+    const lines = wrap(c, `${labelsFor(curLang).ui.actorActions.toUpperCase()}: ${s.actorActions}`, LW * 0.5).slice(0, 3);
     const h = lines.length * 28 + 16;
     const yy = y2 + 62;
     box(c, 44, yy, LW * 0.5 + 24, h, "rgba(255,122,61,0.92)", 12);
@@ -978,7 +772,7 @@ function drawScene(c: Ctx, g: Guide, index: number, local: number, tStart: numbe
     if (opts.hud) chip(c, "REFERENCE", x, y - 38, "rgba(17,24,39,0.85)", "#fff", 16);
   }
   for (const o of s.overlays) drawOverlay(c, o, local, lh);
-  if (opts.hud) drawHud(c, g, s, index, local, tStart, lh);
+  if (opts.hud) drawHud(c, g, s, index, local, tStart, lh, opts.inset !== false);
   if (opts.subtitles) drawSubtitle(c, subtitleAt(s, local), lh);
 }
 
@@ -988,6 +782,7 @@ function drawScene(c: Ctx, g: Guide, index: number, local: number, tStart: numbe
 export function renderGuide(canvas: HTMLCanvasElement, g: Guide, time: number, opts: RenderOpts, onLoad?: () => void) {
   const c = canvas.getContext("2d");
   if (!c) return;
+  curLang = guideLang(g);
   const lh = (LW * canvas.height) / canvas.width;
   c.setTransform(canvas.width / LW, 0, 0, canvas.width / LW, 0, 0);
   c.clearRect(0, 0, LW, lh);
