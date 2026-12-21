@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
+  CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto, CrmWebsiteStatsDto,
 } from "@catgpt/types";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 
@@ -148,6 +148,12 @@ export const useExportLeadsXlsx = () =>
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     },
+  });
+
+export const useCrmWebsite = (brandId: string, days: number) =>
+  useQuery({
+    queryKey: [KEY, "website", brandId, days],
+    queryFn: () => apiFetch<CrmWebsiteStatsDto>(`/crm/website?brandId=${encodeURIComponent(brandId)}&days=${days}`),
   });
 
 export const useCrmInstagram = (brandId: string) =>

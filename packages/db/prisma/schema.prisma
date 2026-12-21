@@ -82,6 +82,7 @@ model Brand {
   creatorStrips       CreatorStrip[]
   crmSheet        CrmSheet?
   crmLeads            CrmLead[]
+  websiteEvents       WebsiteEvent[]
   crmSavedViews       CrmSavedView[]
   crmAuditEvents      CrmAuditEvent[]
   crmSettings         CrmSettings?
@@ -2304,4 +2305,26 @@ model CreatorStrip {
 
   @@index([userId, createdAt])
   @@map("creator_strips")
+}
+
+/// A visit or tap reported by the brand's website (Call, WhatsApp, a page seen...), counted in the CRM's website panel.
+model WebsiteEvent {
+  id          String   @id @default(uuid())
+  brandId     String
+  brand       Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// e.g. "call_tap", "whatsapp_tap", "directions_tap", "page_view"
+  event       String
+  label       String?
+  page        String?
+  /// The visitor's browser session, random, not a person.
+  sessionId   String?
+  device      String?
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  referrer    String?
+  createdAt   DateTime @default(now())
+
+  @@index([brandId, createdAt])
+  @@map("website_events")
 }

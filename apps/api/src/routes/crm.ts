@@ -13,6 +13,7 @@ import {
 } from "@catgpt/types";
 import { z } from "zod";
 import { parseBody } from "../lib/errors.js";
+import { websiteStats } from "../services/crm/website.js";
 import { XLSX_MIME } from "../lib/xlsx.js";
 import {
   addNote,
@@ -101,6 +102,12 @@ export async function crmRoutes(app: FastifyInstance) {
       .type(XLSX_MIME)
       .header("Content-Disposition", `attachment; filename="leads.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`)
       .send(file);
+  });
+
+  /** What the company website reported (leads, taps, where visitors came from). */
+  app.get("/crm/website", async (req) => {
+    const q = parseBody(brandQuery.extend({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query);
+    return websiteStats(req.userId, q.brandId, q.days);
   });
 
   app.get("/crm/instagram", async (req) => ({ items: await listInstagramRoutes(req.userId, parseBody(brandQuery, req.query).brandId) }));

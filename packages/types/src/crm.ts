@@ -597,3 +597,18 @@ export function toCsv(rows: string[][]): string {
   };
   return rows.map((r) => r.map(cell).join(",")).join("\r\n");
 }
+
+/** What the company website reported in the last N days (CRM → More → Website visitors). */
+export interface CrmWebsiteStatsDto {
+  days: number;
+  /** false until WEBSITE_LEAD_TOKEN and WEBSITE_LEAD_BRAND_ID point the website at this brand */
+  connected: boolean;
+  leads: number;
+  /** leads that agreed to be contacted in the welcome pop-up */
+  consented: number;
+  taps: number;
+  byEvent: { name: string; total: number }[];
+  bySource: { name: string; total: number }[];
+  /** where the website leads came from (visitor source) */
+  leadsBySource: { name: string; total: number }[];
+}

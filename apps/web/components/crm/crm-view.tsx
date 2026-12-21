@@ -4,7 +4,7 @@ import { NotificationBell } from "@/components/notifications/notification-bell";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, BarChart3, Copy, FileSpreadsheet, Grid3x3, Instagram, Kanban, LayoutList, MoreHorizontal, Plus, Settings2, Sparkles, Table2, Upload, Users } from "lucide-react";
+import { ArrowLeft, BarChart3, Copy, FileSpreadsheet, Grid3x3, Globe, Instagram, Kanban, LayoutList, MoreHorizontal, Plus, Settings2, Sparkles, Table2, Upload, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CRM_SOURCES, CRM_STAGES, followUpDue, type CrmCategory, type CrmLeadDto } from "@catgpt/types";
 import { RequireAuth } from "@/components/require-auth";
@@ -21,6 +21,7 @@ import { LeadDetail } from "./lead-detail";
 import { LeadTable } from "./lead-table";
 import { AddLeadCard, ImportLeadsCard, InstagramCard } from "./lead-forms";
 import { SiteVisits } from "./site-visits";
+import { WebsiteCard } from "./website-card";
 import { SheetsView } from "./sheets/sheets-view";
 import { AnalyticsView } from "./analytics-view";
 import { AssistantPanel } from "./assistant-panel";
@@ -194,7 +195,7 @@ function Body({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
 
 function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName: string; sel: string | null; setSel: (id: string | null) => void }) {
   const [f, setF] = useState(NO_FILTERS);
-  const [panel, setPanel] = useState<"add" | "import" | "instagram" | null>(null);
+  const [panel, setPanel] = useState<"add" | "import" | "instagram" | "website" | null>(null);
   const [dialog, setDialog] = useState<"settings" | "duplicates" | null>(null);
   const leads = useCrmLeads(brandId, f);
   const excel = useExportLeadsXlsx();
@@ -262,6 +263,7 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
                       <FileSpreadsheet className="size-4" /> {excel.isPending ? "Preparing…" : "Download Excel"}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => setPanel("instagram")}><Instagram className="size-4" /> Instagram</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setPanel("website")}><Globe className="size-4" /> Website visitors</DropdownMenuItem>
                   </>
                 )}
               </DropdownMenuContent>
@@ -277,6 +279,7 @@ function Leads({ brandId, brandName, sel, setSel }: { brandId: string; brandName
       {panel === "add" && <AddLeadCard brandId={brandId} members={data.members} onClose={() => setPanel(null)} onAdded={(id) => { setPanel(null); setSel(id); }} />}
       {panel === "import" && <ImportLeadsCard brandId={brandId} onClose={() => setPanel(null)} />}
       {panel === "instagram" && <InstagramCard brandId={brandId} brandName={brandName} onClose={() => setPanel(null)} />}
+      {panel === "website" && <WebsiteCard brandId={brandId} onClose={() => setPanel(null)} />}
 
       {view === "table" ? (
         <div className="space-y-3">
