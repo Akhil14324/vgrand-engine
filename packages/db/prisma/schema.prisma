@@ -38,6 +38,7 @@ model User {
   shortsChannels    ShortsChannel[]
   shortsReels       ShortsReel[]
   creatorStrips     CreatorStrip[]
+  shootingGuides    ShootingGuide[]
   shortsSettings    ShortsSettings?
   shortsReports     ShortsReport[]
   notifications     Notification[]

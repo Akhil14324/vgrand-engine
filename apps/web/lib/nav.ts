@@ -19,6 +19,8 @@ import {
   Store,
   QrCode,
   PanelBottom,
+  Wrench,
+  Camera,
   type LucideIcon,
 } from "lucide-react";
 
@@ -70,6 +72,6 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     icon: Wrench,
     label: "Tools",
-    items: [{ icon: ShootIcon, label: "AI Visual Shooting Guide", href: "/tools/shooting-guide" }],
+    items: [{ icon: Camera, label: "AI Visual Shooting Guide", href: "/tools/shooting-guide" }],
   },
 ];
