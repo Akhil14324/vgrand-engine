@@ -19,6 +19,8 @@ import {
   Store,
   QrCode,
   PanelBottom,
+  Wrench,
+  Clapperboard as ShootIcon,
   type LucideIcon,
 } from "lucide-react";
 
