@@ -67,4 +67,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { icon: TrendingUp, label: "Growth", href: "/growth" },
     ],
   },
+  {
+    icon: Wrench,
+    label: "Tools",
+    items: [{ icon: ShootIcon, label: "AI Visual Shooting Guide", href: "/tools/shooting-guide" }],
+  },
 ];

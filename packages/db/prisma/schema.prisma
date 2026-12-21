@@ -2328,3 +2328,22 @@ model WebsiteEvent {
   @@index([brandId, createdAt])
   @@map("website_events")
 }
+
+/// AI Visual Shooting Guide: a saved script + its scene-by-scene plan (JSON validated by guideSchema).
+model ShootingGuide {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  script     String   @default("")
+  aspect     String   @default("9:16")
+  scenes     Int      @default(0)
+  durationMs Int      @default(0)
+  data       Json
+  shareToken String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+  @@map("shooting_guides")
+}

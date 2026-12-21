@@ -49,6 +49,7 @@ import { crmSheetRoutes } from "./routes/crm-sheet.js";
 import { crmIntelRoutes } from "./routes/crm-intel.js";
 import { reviewQrPublicRoutes, reviewQrRoutes } from "./routes/review-qr.js";
 import { marketingAgentRoutes } from "./routes/marketing-agents.js";
+import { shootingGuideRoutes } from "./routes/shooting-guides.js";
 import { seoRoutes } from "./routes/seo.js";
 import { whatsappWebhookRoutes } from "./routes/whatsapp-webhook.js";
 import { missedCallWebhookRoutes } from "./routes/missed-call-webhook.js";
@@ -180,6 +181,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(reviewQrPublicRoutes);
   await app.register(marketingAgentRoutes);
   await app.register(seoRoutes);
+  await app.register(shootingGuideRoutes);
   await app.register(whatsappWebhookRoutes);
   await app.register(missedCallWebhookRoutes);
   await app.register(websiteWebhookRoutes);
