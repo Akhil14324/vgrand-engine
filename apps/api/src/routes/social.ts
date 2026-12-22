@@ -29,6 +29,8 @@ import {
   type ConnectedAccountInput,
 } from "../services/social/accounts.js";
 import { SocialConnectError } from "../services/social/errors.js";
+import { ensureChannelForAccount } from "../services/youtube/channels.js";
+import { assertYoutubeChannelRoom } from "../services/youtube/insights.js";
 import { suggestBestTimes } from "../services/social/best-times.js";
 import { generateSocialPreviews } from "../services/social/preview.js";
 import {
@@ -188,6 +190,7 @@ export async function socialRoutes(app: FastifyInstance) {
       throw badRequest(`${connector} publishing is not configured on this server`);
     }
     await assertCanConnect(req.userId, workspaceId ?? null);
+    if (connector === "youtube") await assertYoutubeChannelRoom(req.userId);
 
     const redirectUri = callbackUrl(connector);
     const pkce = connector === "x" ? generatePkce() : null;
@@ -290,7 +293,9 @@ export async function socialCallbackRoutes(app: FastifyInstance) {
         accounts = await completeGoogleConnect(query.code, redirectUri);
       }
       for (const account of accounts) {
-        await upsertConnectedAccount(session.userId, session.workspaceId, account);
+        const saved = await upsertConnectedAccount(session.userId, session.workspaceId, account);
+        // YouTube publishing keeps its own channel row (stats, automation settings); a reconnect re-enables it.
+        if (saved.platform === "youtube") await ensureChannelForAccount(saved).catch((e) => req.log.warn({ err: e instanceof Error ? e.message : e }, "youtube channel row failed"));
       }
       req.log.info({ connector, count: accounts.length }, "social accounts connected");
       return reply.redirect(webRedirect(`connected:${connector}`));

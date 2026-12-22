@@ -81,6 +81,7 @@ import {
   stripCampaignPrefix,
 } from "./campaign.js";
 import { env } from "../env.js";
+import { startAgentEngine } from "./agents/engine.js";
 import { startCampaignScheduler } from "./campaign-autopilot.js";
 import { startReelAutopilot } from "./reel-plan.js";
 import { startSocialScheduler } from "./social/posts.js";
@@ -147,6 +148,7 @@ export function startGenerationWorker(): Worker | null {
   startRetentionScheduler();
   startShortsFactory();
   startNotificationScheduler();
+  startAgentEngine();
   if (!env.redisConfigured) {
     // No queue — enqueueGeneration() calls runGeneration() directly. Rows
     // left pending/processing by a previous boot would never resume, so

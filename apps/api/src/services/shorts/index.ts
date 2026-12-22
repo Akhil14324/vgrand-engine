@@ -15,6 +15,7 @@ import { registerFollowUpDigest } from "../crm/followup-digest.js";
 import { registerFollowUpDue } from "../crm/followup-due.js";
 import { registerCrmIntelSweep } from "../crm/intel.js";
 import { registerReportHandlers } from "../marketing-agents/report.js";
+import { registerYoutubePublishing } from "../youtube/worker.js";
 import { registerPostingTracker } from "../posting-tracker.js";
 import { registerCreatorStripHandlers } from "../creator-strip/service.js";
 
@@ -47,6 +48,7 @@ export function startShortsFactory(): void {
     registerReportHandlers();
     registerFollowUpDigest();
     registerFollowUpDue();
+    registerYoutubePublishing();
     registerCrmIntelSweep();
     registerPostingTracker();
     registerCreatorStripHandlers();

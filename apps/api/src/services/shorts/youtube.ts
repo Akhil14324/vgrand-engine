@@ -204,8 +204,8 @@ export async function quotaLeftToday(): Promise<number> {
   return UPLOADS_PER_DAY - (row?.uploads ?? 0);
 }
 
-/** Atomically takes one upload from today's budget. False when it is used up. */
-async function reserveUpload(): Promise<boolean> {
+/** Atomically takes one upload from today's budget (shared with the YouTube publishing module: one Google project). False when it is used up. */
+export async function reserveUpload(): Promise<boolean> {
   const day = pacificDay();
   const rows = await prisma.$queryRaw<{ uploads: number }[]>`
     INSERT INTO "shorts_quota_days" ("day", "uploads", "units", "updatedAt") VALUES (${day}, 1, 1, now())
@@ -216,7 +216,7 @@ async function reserveUpload(): Promise<boolean> {
 }
 
 /** YouTube said the quota is gone: stop trying for the rest of the Pacific day. */
-async function exhaustQuota(): Promise<void> {
+export async function exhaustQuota(): Promise<void> {
   const day = pacificDay();
   await prisma.shortsQuotaDay.upsert({ where: { day }, create: { day, uploads: UPLOADS_PER_DAY }, update: { uploads: UPLOADS_PER_DAY } });
 }

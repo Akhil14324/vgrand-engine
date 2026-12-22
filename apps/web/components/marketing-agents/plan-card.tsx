@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, Check, Crown, Loader2, Target, XCircle } from "lucide-react";
+import { ArrowRight, Check, Crown, Loader2, Network, Target, XCircle } from "lucide-react";
 import { MARKETING_AGENTS, type MarketingAgentKey, type MarketingMessageDto, type TeamPlanDto } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
 import { ApiRequestError } from "@/lib/api";
 import { usePlanDecision } from "@/lib/marketing-agents-hooks";
+import { useStartCampaign } from "@/lib/agents-hooks";
+import { useMarketingModule } from "./module-context";
 import { cn } from "@/lib/utils";
 import { AgentAvatar } from "./agent-roster";
 import { AGENT_LOOK } from "./agent-visuals";
@@ -116,8 +118,41 @@ export function PlanView({
             </div>
           </div>
         )}
+        {plan.state === "approved" && !compact && <RunWithTeam plan={plan} messageId={messageId} />}
         {plan.state === "rejected" && plan.rejectReason && <p className="text-xs text-muted-foreground">Saved to memory: {plan.rejectReason}</p>}
       </div>
+    </div>
+  );
+}
+
+/** Hands an approved plan to Nexus AI, which runs it as an Agent Team campaign (one campaign per plan). */
+function RunWithTeam({ plan, messageId }: { plan: TeamPlanDto; messageId: string }) {
+  const mod = useMarketingModule();
+  const start = useStartCampaign(mod?.brandId ?? "");
+  if (!mod) return null;
+  const objective = [
+    `Execute the approved plan "${plan.title}" (${plan.horizon}). Goal: ${plan.goal}`,
+    plan.priorities.length ? `Priorities: ${plan.priorities.join("; ")}` : "",
+    plan.kpis.length ? `KPI targets: ${plan.kpis.map((k) => `${k.metric} ${k.target}`).join("; ")}` : "",
+  ].filter(Boolean).join("\n").slice(0, 1500);
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!mod.canStartCampaign || start.isPending}
+        onClick={() =>
+          start.mutate(
+            { objective, requestKey: `plan:${messageId}` },
+            { onSuccess: (c) => { toast.success("Nexus AI is running this plan"); mod.openCampaign(c.id); }, onError: (e) => toast.error(e instanceof ApiRequestError ? e.message : "Could not start the campaign") },
+          )
+        }
+      >
+        {start.isPending ? <Loader2 className="animate-spin" /> : <Network />} Run with the Agent Team
+      </Button>
+      <span className="text-xs text-muted-foreground">
+        {mod.canStartCampaign ? "Nexus AI picks the agents, builds the calendar and content, and asks before anything goes out." : "Switch the Agent Team to Semi-autonomous (and resume it) in Settings to run plans."}
+      </span>
     </div>
   );
 }

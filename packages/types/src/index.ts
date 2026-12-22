@@ -1148,6 +1148,10 @@ export * from "./whatsapp";
 export * from "./ig-insights";
 export * from "./carousel";
 export * from "./crm";
+export * from "./agent-memory";
+export * from "./agent-profiles";
+export * from "./agents";
+export * from "./agent-results";
 export * from "./marketing-agents";
 export * from "./ig-performance";
 export * from "./lead-funnel";
@@ -1156,6 +1160,7 @@ export * from "./notifications";
 export * from "./posting-tracker";
 export * from "./review-qr";
 export * from "./integrations";
+export * from "./youtube";
 
 export * from "./crm-sheet";
 export * from "./crm-formula";
