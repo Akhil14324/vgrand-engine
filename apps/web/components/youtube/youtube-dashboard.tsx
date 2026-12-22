@@ -20,8 +20,10 @@ import { cn } from "@/lib/utils";
 import { formatInZone, useYoutubeOverview, useYoutubeVideos } from "@/lib/youtube-hooks";
 import { ChannelsSection, ConfigNotice } from "./channels-section";
 import { ContentCalendar } from "./content-calendar";
+import { InsightsTab } from "./insights-tab";
 import { PublishDialog } from "./publish-dialog";
 import { StatusBadge, UploadDetailDialog, UploadProgress } from "./upload-detail";
+import { ViralTab } from "./viral-tab";
 
 export function YoutubeDashboard() {
   return (
@@ -92,6 +94,8 @@ function Body() {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="calendar">Calendar</TabsTrigger>
           <TabsTrigger value="channels">Channels & automation</TabsTrigger>
+          <TabsTrigger value="insights">Insights</TabsTrigger>
+          <TabsTrigger value="viral">Viral finder</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
 
@@ -117,6 +121,14 @@ function Body() {
 
         <TabsContent value="channels">
           <ChannelsSection />
+        </TabsContent>
+
+        <TabsContent value="insights">
+          <InsightsTab />
+        </TabsContent>
+
+        <TabsContent value="viral">
+          <ViralTab />
         </TabsContent>
 
         <TabsContent value="history">

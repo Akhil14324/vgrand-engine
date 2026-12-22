@@ -10,14 +10,19 @@ import {
   createYoutubeUploadSchema,
   updateYoutubeUploadSchema,
   youtubeCalendarQuerySchema,
+  youtubeBulkSettingsSchema,
   youtubeChannelSettingsPatchSchema,
+  youtubeDiscoverQuerySchema,
+  youtubeInsightsQuerySchema,
   youtubeUploadListQuerySchema,
+  youtubeViralQuerySchema,
 } from "@catgpt/types";
 import { HttpError, parseBody } from "../lib/errors.js";
 import { storageRoot, verifyFileSignature, insideStorage } from "../services/shorts/storage.js";
 import { getChannelForUser, disconnectChannel, listChannels, listPlaylists, recentVideos, refreshChannelNow, updateChannelSettings } from "../services/youtube/channels.js";
 import { MAX_THUMB_BYTES, MAX_VIDEO_BYTES, storeReceivedFile } from "../services/youtube/files.js";
 import { listEvents, youtubeOverview } from "../services/youtube/overview.js";
+import { bulkUpdateSettings, channelInsights, discoverChannels, fleetInsights, viralFeed } from "../services/youtube/insights.js";
 import {
   approveUpload,
   calendarItems,
@@ -90,6 +95,31 @@ export async function youtubeRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>("/youtube/channels/:id/playlists", async (req) => ({ items: await listPlaylists(req.userId, parseBody(idParam, req.params).id) }));
 
   app.get<{ Params: { id: string } }>("/youtube/channels/:id/videos", async (req) => ({ items: await recentVideos(req.userId, parseBody(idParam, req.params).id) }));
+
+  /** One settings change for many channels (50-channel accounts). */
+  app.patch("/youtube/channels-bulk", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) =>
+    bulkUpdateSettings(req.userId, parseBody(youtubeBulkSettingsSchema, req.body ?? {})),
+  );
+
+  /* ------------------------ insights, viral finder, discover ------------------------ */
+
+  /** Every connected channel side by side (stored stats; no YouTube quota). */
+  app.get("/youtube/fleet", async (req) => fleetInsights(req.userId));
+
+  /** One channel's YouTube Analytics: views, watch time, subscribers, top videos. */
+  app.get<{ Params: { id: string } }>("/youtube/channels/:id/insights", async (req) =>
+    channelInsights(req.userId, parseBody(idParam, req.params).id, parseBody(youtubeInsightsQuerySchema, req.query).days),
+  );
+
+  /** Breakout videos: trending, watched channels (outlier score) or a keyword search. */
+  app.get("/youtube/viral", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
+    const q = req.query as Record<string, string | undefined>;
+    const channelId = q.channelId && z.string().uuid().safeParse(q.channelId).success ? q.channelId : undefined;
+    return viralFeed(req.userId, parseBody(youtubeViralQuerySchema, req.query), channelId);
+  });
+
+  /** Find channels in a niche. */
+  app.get("/youtube/discover", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => discoverChannels(req.userId, parseBody(youtubeDiscoverQuerySchema, req.query)));
 
   /** Smart scheduling: ranked times from measured data only, with a note on what is missing. */
   app.get<{ Params: { id: string }; Querystring: { exclude?: string } }>("/youtube/channels/:id/suggest-times", async (req) => {

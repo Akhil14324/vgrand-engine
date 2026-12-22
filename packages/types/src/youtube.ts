@@ -78,6 +78,7 @@ export const YT_QUOTA = {
     "channels.list": 1,
     "playlists.list": 1,
     "playlistItems.list": 1,
+    "search.list": 100,
     "videos.update": 50,
     "videos.delete": 50,
     "thumbnails.set": 50,
@@ -739,4 +740,197 @@ export function metaFromCopy(post: { title?: unknown; caption?: unknown; hashtag
   const hashLine = tags.slice(0, 3).map((t) => `#${t.replace(/\s+/g, "")}`).join(" ");
   const description = [caption, hashLine && !caption.includes(hashLine) ? hashLine : ""].filter(Boolean).join("\n\n").slice(0, 5000);
   return { title, description, tags };
+}
+
+/* ------------------- fleet scale, insights, viral finder, discover ------------------- */
+
+/** One account can connect this many YouTube channels (the upload quota is shared, see `fairShareUploads`). */
+export const YT_MAX_CHANNELS = 50;
+/** Units kept free for publishing: discovery searches (100 units each) never dip into this. */
+export const YT_PUBLISH_RESERVE_UNITS = 2_500;
+
+/** Daily uploads each channel can count on when every channel posts (project quota is shared). */
+export function fairShareUploads(channels: number, uploadsLimit = YT_QUOTA.uploadsPerDay - YT_QUOTA.uploadsSafety): number {
+  if (channels <= 0) return uploadsLimit;
+  return Math.max(0, Math.floor(uploadsLimit / channels));
+}
+
+export function medianOrNull(values: number[]): number | null {
+  const v = values.filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m]! : (v[m - 1]! + v[m]!) / 2;
+}
+
+/** How many times a video beat its channel's usual (median) views. Null without a usable baseline. */
+export function outlierScore(views: number | null, baseline: number | null): number | null {
+  if (views === null || baseline === null || baseline <= 0) return null;
+  return Math.round((views / baseline) * 10) / 10;
+}
+
+/** Views per hour since publishing (min 1 hour so brand new videos don't explode). */
+export function viewsPerHour(views: number | null, publishedAt: string | null, now = new Date()): number | null {
+  if (views === null || !publishedAt) return null;
+  const t = Date.parse(publishedAt);
+  if (!Number.isFinite(t)) return null;
+  const hours = Math.max(1, (now.getTime() - t) / 3_600_000);
+  return Math.round(views / hours);
+}
+
+/** Seconds in an ISO-8601 duration like PT1M5S (YouTube's contentDetails.duration). */
+export function isoDurationSeconds(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso);
+  if (!m) return null;
+  return (Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 3600 + Number(m[3] ?? 0) * 60 + Number(m[4] ?? 0);
+}
+
+export const YT_VIRAL_SOURCES = ["trending", "watchlist", "search"] as const;
+export type YoutubeViralSource = (typeof YT_VIRAL_SOURCES)[number];
+
+export const youtubeInsightsQuerySchema = z.object({ days: z.coerce.number().int().min(7).max(365).default(28) });
+
+export const youtubeViralQuerySchema = z.object({
+  source: z.enum(YT_VIRAL_SOURCES).default("trending"),
+  /** Region for trending, e.g. IN, US. */
+  region: z.string().trim().length(2).toUpperCase().default("IN"),
+  /** Video category id (see YT_CATEGORIES); trending only. */
+  categoryId: z.string().regex(/^\d{1,3}$/).optional(),
+  /** Keyword for `search`. */
+  q: z.string().trim().min(2).max(100).optional(),
+  /** Channel ids (UC...) or @handles to watch (`watchlist`), comma separated, max 10. */
+  channels: z.string().trim().max(600).optional(),
+  /** Search window in days (`search`). */
+  days: z.coerce.number().int().min(1).max(90).default(14),
+  shortsOnly: z.preprocess((v) => v === true || v === "true" || v === "1", z.boolean()).default(false),
+});
+export type YoutubeViralQuery = z.infer<typeof youtubeViralQuerySchema>;
+
+export const youtubeDiscoverQuerySchema = z.object({
+  q: z.string().trim().min(2).max(100),
+  region: z.string().trim().length(2).toUpperCase().default("IN"),
+});
+export type YoutubeDiscoverQuery = z.infer<typeof youtubeDiscoverQuerySchema>;
+
+export const youtubeBulkSettingsSchema = z.object({
+  channelIds: z.array(z.string().uuid()).min(1).max(YT_MAX_CHANNELS),
+  patch: youtubeChannelSettingsPatchSchema.pick({
+    timezone: true,
+    autoPublish: true,
+    requireApproval: true,
+    paused: true,
+    maxPerDay: true,
+    maxPerWeek: true,
+    minGapMinutes: true,
+    preferredDays: true,
+    preferredTimes: true,
+    languages: true,
+    defaultPrivacy: true,
+    madeForKids: true,
+    aiDisclosure: true,
+    schedulingMode: true,
+  }),
+});
+export type YoutubeBulkSettingsRequest = z.infer<typeof youtubeBulkSettingsSchema>;
+
+export interface YoutubeBulkSettingsResult {
+  updated: string[];
+  failed: { channelId: string; title: string; error: string }[];
+}
+
+export interface YoutubeInsightsDto {
+  channelId: string;
+  days: number;
+  /** False when the channel did not grant the Analytics permission or YouTube has no data yet. */
+  available: boolean;
+  note: string | null;
+  totals: { views: number; watchMinutes: number; subscribersGained: number; subscribersLost: number; avgViewDurationSec: number | null };
+  /** Same totals for the previous period of equal length, to show growth. */
+  previous: { views: number; watchMinutes: number; subscribersNet: number } | null;
+  daily: { day: string; views: number; watchMinutes: number; subscribersNet: number }[];
+  topVideos: { id: string; title: string; views: number; watchMinutes: number; url: string }[];
+}
+
+export interface YoutubeFleetChannelDto {
+  id: string;
+  title: string;
+  handle: string | null;
+  thumbnailUrl: string | null;
+  status: YoutubeChannelStatus;
+  subscribers: number | null;
+  views: number | null;
+  videos: number | null;
+  published30d: number;
+  scheduled: number;
+  failed: number;
+  paused: boolean;
+  autoPublish: boolean;
+  maxPerDay: number;
+  lastPublishedAt: string | null;
+  /** Share of the fleet's views (0-1), from the stored channel totals. */
+  viewShare: number | null;
+}
+
+export interface YoutubeFleetDto {
+  maxChannels: number;
+  connected: number;
+  needsReconnect: number;
+  paused: number;
+  totals: { subscribers: number; views: number; videos: number; published30d: number; scheduled: number; failed: number };
+  /** Uploads per day each channel can count on if all of them post (shared project quota). */
+  fairShareUploadsPerDay: number;
+  /** Sum of every channel's daily limit; above `uploadsPerDay` means some posts will wait for the next day. */
+  plannedUploadsPerDay: number;
+  uploadsPerDay: number;
+  overQuota: boolean;
+  channels: YoutubeFleetChannelDto[];
+}
+
+export interface YoutubeViralItemDto {
+  id: string;
+  title: string;
+  channelId: string;
+  channelTitle: string;
+  publishedAt: string | null;
+  thumbnailUrl: string | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  viewsPerHour: number | null;
+  /** Times its views beat that channel's usual video (watchlist); null when no baseline. */
+  outlierScore: number | null;
+  durationSec: number | null;
+  isShort: boolean;
+  url: string;
+}
+
+export interface YoutubeViralDto {
+  source: YoutubeViralSource;
+  items: YoutubeViralItemDto[];
+  unitsSpent: number;
+  cached: boolean;
+  note: string | null;
+}
+
+export interface YoutubeDiscoverChannelDto {
+  ytChannelId: string;
+  title: string;
+  handle: string | null;
+  description: string;
+  thumbnailUrl: string | null;
+  subscribers: number | null;
+  views: number | null;
+  videos: number | null;
+  viewsPerVideo: number | null;
+  /** Already connected in this account. */
+  connected: boolean;
+  url: string;
+}
+
+export interface YoutubeDiscoverDto {
+  query: string;
+  items: YoutubeDiscoverChannelDto[];
+  unitsSpent: number;
+  cached: boolean;
+  note: string | null;
 }
