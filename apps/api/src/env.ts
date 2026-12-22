@@ -170,6 +170,13 @@ const envSchema = z.object({
   WHATSAPP_APP_SECRET: opt(z.string().min(1)),
   WHATSAPP_WEBHOOK_VERIFY_TOKEN: opt(z.string().min(1)),
   /**
+   * The company website sends its form leads and taps to /webhooks/website/*. WEBSITE_LEAD_TOKEN is a long
+   * secret the website sends in the x-website-token header; WEBSITE_LEAD_BRAND_ID is the brand whose CRM
+   * receives them. Both must be set, otherwise the endpoints answer 503.
+   */
+  WEBSITE_LEAD_TOKEN: opt(z.string().min(24)),
+  WEBSITE_LEAD_BRAND_ID: opt(z.string().min(1)),
+  /**
    * "true" adds the Instagram automation permissions to the Meta login scope (only used when
    * META_LOGIN_CONFIG_ID is not set). Turn on once Meta has approved them, or login fails.
    */

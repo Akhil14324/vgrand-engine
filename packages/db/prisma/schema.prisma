@@ -37,12 +37,14 @@ model User {
   videoSettings     VideoSettings?
   shortsChannels    ShortsChannel[]
   shortsReels       ShortsReel[]
+  creatorStrips     CreatorStrip[]
   shortsSettings    ShortsSettings?
   shortsReports     ShortsReport[]
   notifications     Notification[]
   pushDevices       PushDevice[]
   notificationPrefs NotificationPreference?
   youtubeUploads    YoutubeUpload[]
+  shootingGuides    ShootingGuide[]
 }
 
 // A brand profile: guided questionnaire answers + a compact digest that is
@@ -79,8 +81,15 @@ model Brand {
   updatedAt           DateTime             @updatedAt
   reelPlanItems       ReelPlanItem[]
   shortsReels         ShortsReel[]
+  creatorStrips       CreatorStrip[]
   crmSheet        CrmSheet?
   crmLeads            CrmLead[]
+  websiteEvents       WebsiteEvent[]
+  crmSavedViews       CrmSavedView[]
+  crmAuditEvents      CrmAuditEvent[]
+  crmSettings         CrmSettings?
+  crmPipelines        CrmPipeline[]
+  crmAutomations      CrmAutomation[]
   crmInstagramRoutes  CrmInstagramRoute[]
   marketingThreads    MarketingThread[]
   marketingRules      MarketingRule[]
@@ -435,6 +444,7 @@ model SocialAccount {
   igEvents          IgAutomationEvent[]
   crmRoute          CrmInstagramRoute?
   youtubeChannel    YoutubeChannel?
+  postingTracker    PostingTracker?
 
   @@unique([workspaceId, userId, platform, externalAccountId])
   @@index([userId])
@@ -1737,16 +1747,171 @@ model CrmLead {
   sourceCode     String?
   /// 0-100 (budget fit, timeline, purpose...), from lead-funnel scoreLead.
   score          Int?
+  /// Readable lead id ("L-123"), given by the database to every new lead.
+  number          Int           @unique @default(autoincrement())
+  email           String?
+  company         String?
+  /// "high" | "medium" | "low"
+  priority        String?
+  tags            String[]      @default([])
+  /// Set when the team last reached the person (a logged call, or typed in the sheet).
+  lastContactedAt DateTime?
+  /// Archived leads are hidden from the CRM lists and reminders until restored.
+  archivedAt      DateTime?
+  /// Temperature category key (CrmSettings categories: hot, warm, cold, …).
+  temperature       String?
+  /// Set by a person: automatic scoring never changes it until handed back.
+  temperatureManual Boolean   @default(false)
+  /// `score` was set by a person; `autoScore` keeps what the rules say meanwhile.
+  scoreManual       Boolean   @default(false)
+  autoScore         Int?
+  /// [{key,label,points}] behind autoScore.
+  scoreReasons      Json      @default("[]")
+  scoredAt          DateTime?
+  /// CrmPipeline id and the stage id inside it.
+  pipelineId        String?
+  pipelineStage     String?
+  stageChangedAt    DateTime?
+  dealValue         Decimal?  @db.Decimal(15, 2)
+  /// % chance to win; null uses the stage's.
+  dealProbability   Int?
+  expectedCloseOn   DateTime? @db.Date
+  /// When it was won or lost.
+  closedAt          DateTime?
+  lostReason        String?
+  nextAction        String?
+  /// Once a follow-up is done, the next is set this many days later.
+  followUpEveryDays Int?
+  /// The team's first call, note or reply after the lead arrived (response-time reports).
+  firstResponseAt   DateTime?
   lastActivityAt DateTime      @default(now())
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   activities     CrmActivity[]
+  scoreEvents    CrmScoreEvent[]
 
   @@unique([brandId, phone])
   @@unique([brandId, igUserId])
   @@index([brandId, lastActivityAt(sort: Desc)])
   @@index([brandId, stage])
   @@index([brandId, followUpOn])
+  @@index([brandId, updatedAt])
+  @@index([brandId, archivedAt])
+  @@index([brandId, temperature])
+  @@index([brandId, pipelineId, pipelineStage])
+  @@index([brandId, createdAt])
+  @@index([brandId, email])
+}
+
+/// Brand-wide CRM settings: temperature categories, scoring, colours, alerts (CrmSettings in packages/types/src/crm-intel.ts).
+model CrmSettings {
+  brandId   String   @id
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  config    Json
+  updatedAt DateTime @updatedAt
+}
+
+/// A sales pipeline of a brand. stages: CrmPipelineStage[] (packages/types/src/crm-pipeline.ts).
+model CrmPipeline {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name      String
+  position  Int      @default(0)
+  isDefault Boolean  @default(false)
+  stages    Json
+  /// Days in one stage before a deal counts as rotting; null = never.
+  rotDays   Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([brandId, position])
+}
+
+/// Score and temperature history of a lead: automatic changes and overrides by people.
+model CrmScoreEvent {
+  id          String   @id @default(uuid())
+  leadId      String
+  lead        CrmLead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  score       Int?
+  temperature String?
+  /// auto | manual | reset
+  kind        String
+  reason      String?
+  userId      String?
+  createdAt   DateTime @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+/// "When → if → then" rule of a brand's CRM. config: CrmAutomationConfig (packages/types/src/crm-automation.ts).
+model CrmAutomation {
+  id          String             @id @default(uuid())
+  brandId     String
+  brand       Brand              @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name        String
+  enabled     Boolean            @default(true)
+  trigger     String
+  config      Json
+  createdById String?
+  runCount    Int                @default(0)
+  lastRunAt   DateTime?
+  lastError   String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  runs        CrmAutomationRun[]
+
+  @@index([brandId, trigger])
+}
+
+/// One execution of an automation. (automationId, dedupeKey) is unique: an event never runs a rule twice.
+model CrmAutomationRun {
+  id           String        @id @default(uuid())
+  automationId String
+  automation   CrmAutomation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  brandId      String
+  leadId       String?
+  dedupeKey    String
+  /// running | ok | error | skipped
+  status       String
+  detail       String        @default("")
+  createdAt    DateTime      @default(now())
+
+  @@unique([automationId, dedupeKey])
+  @@index([brandId, createdAt])
+}
+
+/// A saved Sheets View of a brand's leads: columns, sort and filters. Personal, or shared with the team.
+model CrmSavedView {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// Who made it; only they (or the brand owner) change it.
+  userId    String
+  name      String
+  shared    Boolean  @default(false)
+  /// CrmSheetViewConfig (packages/types/src/crm-sheet.ts)
+  config    Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([brandId])
+}
+
+/// Brand-level CRM audit trail that outlives the leads: deletes, imports, exports and bulk changes.
+model CrmAuditEvent {
+  id        String   @id @default(uuid())
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  userId    String?
+  /// "delete" | "import" | "export" | "bulk_update" | "archive" | "restore" | "merge"
+  action    String
+  count     Int      @default(0)
+  /// e.g. {leadIds, names} for a delete, {format, scope} for an export
+  detail    Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt])
 }
 
 /// The CRM table's columns for one brand (order, names, widths, hidden, own columns).
@@ -1762,7 +1927,7 @@ model CrmActivity {
   id        String   @id @default(uuid())
   leadId    String
   lead      CrmLead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  /// "note" | "call" | "created" | "stage" | "owner" | "followup" | "instagram" | "merge"
+  /// "note" | "call" | "created" | "stage" | "owner" | "followup" | "followup_done" | "instagram" | "merge" | "edit" | "archive" | "restore" | "score" | "automation"
   kind      String
   text      String   @db.Text
   /// null = recorded automatically.
@@ -2576,4 +2741,94 @@ model YoutubeQuotaDay {
   updatedAt DateTime @updatedAt
 
   @@map("youtube_quota_days")
+}
+
+/// Daily posting tracker for one Instagram account (Social Calendar). Days are India-time YYYY-MM-DD.
+model PostingTracker {
+  id           String        @id @default(uuid())
+  accountId    String        @unique
+  account      SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  enabled      Boolean       @default(true)
+  nudgeHour    Int           @default(18)
+  startedOn    String
+  lastNudgeOn  String?
+  lastMissedOn String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+/// Creator Strip: a creator's video/image with a brand strip burned in by ffmpeg (Railway, background job).
+model CreatorStrip {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brandId           String?
+  brand             Brand?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  creatorName       String    @default("")
+  /// "video" | "image"
+  mediaKind         String
+  sourceName        String    @default("")
+  sourcePath        String?
+  width             Int?
+  height            Int?
+  durationSec       Float?
+  hasAudio          Boolean   @default(false)
+  /// Validated by creatorStripSettingsSchema (@catgpt/types)
+  settings          Json      @default("{}")
+  /// "draft" | "queued" | "rendering" | "completed" | "failed"
+  status            String    @default("draft")
+  progress          Int       @default(0)
+  error             String?   @db.Text
+  renderCount       Int       @default(0)
+  previewPath       String?
+  filePath          String?
+  outputSizeBytes   Int?
+  outputDurationSec Float?
+  completedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("creator_strips")
+}
+
+/// A visit or tap reported by the brand's website (Call, WhatsApp, a page seen...), counted in the CRM's website panel.
+model WebsiteEvent {
+  id          String   @id @default(uuid())
+  brandId     String
+  brand       Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// e.g. "call_tap", "whatsapp_tap", "directions_tap", "page_view"
+  event       String
+  label       String?
+  page        String?
+  /// The visitor's browser session, random, not a person.
+  sessionId   String?
+  device      String?
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  referrer    String?
+  createdAt   DateTime @default(now())
+
+  @@index([brandId, createdAt])
+  @@map("website_events")
+}
+
+/// AI Visual Shooting Guide: a saved script + its scene-by-scene plan (JSON validated by guideSchema).
+model ShootingGuide {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  script     String   @default("")
+  aspect     String   @default("9:16")
+  scenes     Int      @default(0)
+  durationMs Int      @default(0)
+  data       Json
+  shareToken String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+  @@map("shooting_guides")
 }

@@ -26,7 +26,7 @@ async function runAll(): Promise<JobResult> {
     done.add(number.brandId);
     try {
       const leads = await prisma.crmLead.findMany({
-        where: { brandId: number.brandId, stage: { notIn: CLOSED_STAGES }, followUpOn: { lte: todayDate } },
+        where: { brandId: number.brandId, stage: { notIn: CLOSED_STAGES }, followUpOn: { lte: todayDate }, archivedAt: null },
         orderBy: [{ followUpOn: "asc" }, { id: "asc" }],
         take: 100,
       });

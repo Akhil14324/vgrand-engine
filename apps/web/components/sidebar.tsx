@@ -197,7 +197,9 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <BrandSwitcher />
 
       {/* Primary nav */}
-      <nav className="flex flex-col gap-0.5 px-2 pt-1">
+      {/* Scrolls on its own: with Brand Engine open this block is taller than a
+          laptop screen, and everything above the chat list used to be clipped. */}
+      <nav className="flex min-h-0 shrink flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-1">
         <NavRow icon={SquarePen} label="New chat" onClick={newChat} />
         {NAV_ITEMS.map((item, i) => (
           <div key={item.href} className="contents">
@@ -251,7 +253,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       {/* Sections — mirrors ChatGPT's Pinned / date-grouped stacking */}
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className="min-h-[7rem] flex-1">
         {pinnedChats.length > 0 && (
           <>
             <SectionLabel icon={Pin} label="Pinned" />

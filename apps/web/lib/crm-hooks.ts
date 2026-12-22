@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto,
+  CrmColumn, CrmImportInput, CrmInstagramAccountDto, CrmInstagramRouteInput, CrmLeadCreateInput, CrmLeadDetailDto, CrmLeadListDto, CrmLeadUpdateInput, CrmNoteInput, CrmRemindersDto, CrmWebsiteStatsDto,
 } from "@catgpt/types";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 
@@ -24,6 +24,9 @@ export interface CrmFilters {
   owner: string;
   q: string;
   due: string;
+  /** temperature category key */
+  temperature?: string;
+  pipelineId?: string;
   page: number;
 }
 
@@ -33,7 +36,7 @@ export const useCrmLeads = (brandId: string | null, f: CrmFilters) =>
     enabled: !!brandId,
     queryFn: () => {
       const p = new URLSearchParams({ brandId: brandId!, today: localDay(), page: String(f.page) });
-      for (const key of ["stage", "source", "owner", "q", "due"] as const) if (f[key]) p.set(key, f[key]);
+      for (const key of ["stage", "source", "owner", "q", "due", "temperature", "pipelineId"] as const) if (f[key]) p.set(key, f[key]!);
       return apiFetch<CrmLeadListDto>(`/crm/leads?${p}`);
     },
     // Keeps the list on screen while a filter changes, but never shows another brand's leads.
@@ -145,6 +148,12 @@ export const useExportLeadsXlsx = () =>
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     },
+  });
+
+export const useCrmWebsite = (brandId: string, days: number) =>
+  useQuery({
+    queryKey: [KEY, "website", brandId, days],
+    queryFn: () => apiFetch<CrmWebsiteStatsDto>(`/crm/website?brandId=${encodeURIComponent(brandId)}&days=${days}`),
   });
 
 export const useCrmInstagram = (brandId: string) =>

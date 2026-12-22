@@ -1,19 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Columns3, Maximize2, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, Columns3, Maximize2, Plus } from "lucide-react";
 import {
-  CRM_BASE_COLUMNS, CRM_FIELDS, CRM_MAX_COLUMN_WIDTH, CRM_MAX_CUSTOM_COLUMNS, CRM_MIN_COLUMN_WIDTH, CRM_STAGES,
-  customValue, followUpDue, isCustomColumn,
-  type CrmColumn, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto,
+  CRM_BASE_COLUMNS, CRM_FIELDS, CRM_MANUAL_SOURCES, CRM_MAX_COLUMN_WIDTH, CRM_MAX_CUSTOM_COLUMNS, CRM_MIN_COLUMN_WIDTH, CRM_STAGES,
+  customValue, followUpDue, isCustomColumn, sheetColumnDefs, sheetTextValue, storedInCustom,
+  type CrmCategory, type CrmColumn, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto, type CrmSheetColumnDef,
 } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toaster";
-import { localDay, useSaveCell, useSaveSheet } from "@/lib/crm-hooks";
+import { localDay, useCreateLead, useSaveCell, useSaveSheet } from "@/lib/crm-hooks";
 import { cn } from "@/lib/utils";
 import { ColumnDialog } from "./column-dialog";
+import { TemperatureChip } from "./colors";
 import { SOURCE_LABEL, STAGE_LABEL, dayLabel, errText, leadName } from "./labels";
 
 /* The CRM's "Table" view, worked like a spreadsheet: pick a cell and move with the keyboard,
@@ -27,7 +28,9 @@ const HIGHLIGHT = "shadow-[inset_0_0_0_100px_hsl(var(--primary)/0.2)]";
 const STAGE_ORDER = Object.fromEntries(CRM_STAGES.map((s, i) => [s, i]));
 const READ_ONLY = new Set(["source", "score", "added", "active"]);
 const isField = (key: string): key is (typeof CRM_FIELDS)[number] => (CRM_FIELDS as readonly string[]).includes(key);
-const editable = (c: CrmColumn) => !READ_ONLY.has(c.key);
+const editable = (c: CrmColumn) => !READ_ONLY.has(c.key) && c.type !== "formula" && !(isCustomColumn(c.key) && c.readOnly);
+/** A lead as a sheet row, so the team's own columns read the same as in the Sheets View. */
+const asRow = (l: CrmLeadDto) => ({ ...l, lastNote: null, lastNoteAt: null, duplicates: 0, nextMeetingAt: null, linked: {} });
 const letter = (i: number): string => (i < 26 ? "" : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -43,7 +46,11 @@ function rawValue(l: CrmLeadDto, key: string): string {
 }
 
 /** The cell as plain text (shown, copied and read out). */
-function textValue(l: CrmLeadDto, c: CrmColumn): string {
+function textValue(l: CrmLeadDto, c: CrmColumn, ctx?: { defs: CrmSheetColumnDef[]; members: CrmMemberDto[] }): string {
+  if (ctx && isCustomColumn(c.key)) {
+    const def = ctx.defs.find((d) => d.key === c.key);
+    if (def) return sheetTextValue(asRow(l), def, ctx.members, undefined, { defs: ctx.defs, today: localDay() });
+  }
   switch (c.key) {
     case "name": return leadName(l);
     case "source": return `${SOURCE_LABEL[l.source]}${l.sourceCode ? ` (${l.sourceCode.startsWith("ad:") ? "ad" : l.sourceCode})` : ""}`;
@@ -93,9 +100,10 @@ function toPatch(c: CrmColumn, text: string, members: CrmMemberDto[]): CrmLeadUp
     return day === null ? "Use a date as YYYY-MM-DD" : { followUpOn: day || null };
   }
   if (isField(c.key)) return { fields: { [c.key]: v.slice(0, 200) } };
-  const value = customValue(c, v);
-  if (value === null) return `"${c.label}" needs ${c.type === "number" ? "a number" : c.type === "date" ? "a date as YYYY-MM-DD" : "one of its choices"}`;
-  return { custom: { [c.key]: value.slice(0, 500) } };
+  const member = c.type === "user" ? members.find((m) => m.id === v || m.name.toLowerCase() === lower) : undefined;
+  const value = customValue(c, member ? member.id : v, { memberIds: members.map((m) => m.id) });
+  if (value === null) return `"${c.label}" doesn't accept that value`;
+  return { custom: { [c.key]: value.slice(0, 4000) } };
 }
 
 type Move = "down" | "right" | "left" | "stay" | "none";
@@ -109,9 +117,13 @@ interface Props {
   canManage: boolean;
   selected: string | null;
   onOpen: (id: string) => void;
+  /** Search and filters, shown in one row with the Columns button. */
+  toolbar: React.ReactNode;
 }
 
-export function LeadTable({ brandId, leads, columns, members, canManage, selected, onOpen }: Props) {
+export function LeadTable({ brandId, leads, columns, members, canManage, selected, onOpen, toolbar, categories = [] }: Props & { categories?: CrmCategory[] }) {
+  const defs = useMemo(() => sheetColumnDefs(columns), [columns]);
+  const tctx = useMemo(() => ({ defs, members }), [defs, members]);
   const saveCell = useSaveCell(brandId);
   const saveSheet = useSaveSheet(brandId);
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
@@ -301,21 +313,8 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
 
   return (
     <div>
-      {/* Like Excel's name box and formula bar. */}
-      <div className="flex items-center gap-2 border-b px-2 py-1 text-xs">
-        <span className="w-12 shrink-0 rounded border bg-muted px-1.5 py-1 text-center font-mono font-semibold">
-          {activeLead && activeCol ? `${letter(colIndex)}${rowIndex + 1}` : "–"}
-        </span>
-        <span className="min-w-0 flex-1 truncate">
-          {activeLead && activeCol ? (
-            <>
-              <span className="font-semibold">{activeCol.label}:</span> {textValue(activeLead, activeCol) || <span className="text-muted-foreground">empty</span>}
-              {!editable(activeCol) && <span className="text-muted-foreground"> (filled automatically)</span>}
-            </>
-          ) : (
-            <span className="text-muted-foreground">Click a cell. Arrows and Tab move, type or F2 to change, Enter goes down, Ctrl+Enter opens the lead.</span>
-          )}
-        </span>
+      <div className="flex flex-wrap items-center gap-2 border-b p-2">
+        {toolbar}
         <Popover>
           <PopoverTrigger asChild>
             <Button size="sm" variant="outline"><Columns3 className="size-4" /> Columns</Button>
@@ -346,6 +345,23 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
             )}
           </PopoverContent>
         </Popover>
+      </div>
+
+      {/* Like Excel's name box and formula bar. */}
+      <div className="flex items-center gap-2 border-b px-2 py-1 text-xs">
+        <span className="w-12 shrink-0 rounded border bg-muted px-1.5 py-1 text-center font-mono font-semibold">
+          {activeLead && activeCol ? `${letter(colIndex)}${rowIndex + 1}` : "–"}
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {activeLead && activeCol ? (
+            <>
+              <span className="font-semibold">{activeCol.label}:</span> {textValue(activeLead, activeCol, tctx) || <span className="text-muted-foreground">empty</span>}
+              {!editable(activeCol) && <span className="text-muted-foreground"> (filled automatically)</span>}
+            </>
+          ) : (
+            <span className="text-muted-foreground">Click a cell. Arrows and Tab move, type or F2 to change, Enter goes down, Ctrl+Enter opens the lead.</span>
+          )}
+        </span>
       </div>
 
       <div className="max-h-[70vh] overflow-auto">
@@ -440,6 +456,7 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
             </tr>
           </thead>
           <tbody>
+            <NewLeadRow brandId={brandId} columns={shown} members={members} canManage={canManage} />
             {rows.map((l, r) => (
               <tr key={l.id} aria-selected={selected === l.id} className="group">
                 <th scope="row" className={cn("sticky left-0 z-10 border-b border-r bg-muted p-0 text-xs font-normal text-muted-foreground", (rowIndex === r || selected === l.id) && `${HIGHLIGHT} text-foreground`)}>
@@ -467,7 +484,7 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
                       onCopy={(e) => {
                         if (editing) return;
                         e.preventDefault();
-                        e.clipboardData.setData("text/plain", textValue(l, c));
+                        e.clipboardData.setData("text/plain", textValue(l, c, tctx));
                       }}
                       onPaste={(e) => {
                         if (editing || !editable(c)) return;
@@ -487,8 +504,8 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
                       {editing ? (
                         <CellEditor column={c} members={members} initial={edit.initial} onDone={finishEdit} />
                       ) : (
-                        <div className="truncate" title={textValue(l, c)}>
-                          <span data-col={c.key}>{cellContent(l, c)}</span>
+                        <div className="truncate" title={textValue(l, c, tctx)}>
+                          <span data-col={c.key}>{cellContent(l, c, { ...tctx, categories })}</span>
                         </div>
                       )}
                     </td>
@@ -504,10 +521,16 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
       {dialog && (
         <ColumnDialog
           column={dialog === "new" ? null : (columns.find((c) => c.key === dialog) ?? null)}
+          defs={defs}
           onClose={() => setDialog(null)}
           onSave={(next) => {
             setDialog(null);
-            persist(columns.some((c) => c.key === next.key) ? columns.map((c) => (c.key === next.key ? next : c)) : [...columns, next]);
+            if (next) persist(columns.some((c) => c.key === next.key) ? columns.map((c) => (c.key === next.key ? next : c)) : [...columns, next]);
+          }}
+          onDelete={() => {
+            const key = dialog;
+            setDialog(null);
+            if (window.confirm("Delete this column for everyone? Its values stop showing in the CRM.")) persist(columns.filter((c) => c.key !== key));
           }}
         />
       )}
@@ -515,14 +538,112 @@ export function LeadTable({ brandId, leads, columns, members, canManage, selecte
   );
 }
 
-function cellContent(l: CrmLeadDto, c: CrmColumn): React.ReactNode {
-  const text = textValue(l, c);
-  if (c.key === "score" && l.score != null) {
-    return (
-      <span className={cn("font-semibold", l.score >= 70 ? "text-red-700 dark:text-red-300" : l.score >= 40 ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}>
-        {l.score >= 70 ? "🔥 " : ""}{text}
-      </span>
+/** The empty row at the top: type a lead in like a row in Excel and press Enter. */
+function NewLeadRow({ brandId, columns, members, canManage }: { brandId: string; columns: CrmColumn[]; members: CrmMemberDto[]; canManage: boolean }) {
+  const create = useCreateLead();
+  const saveCell = useSaveCell(brandId);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const busy = useRef(false);
+  const row = useRef<HTMLTableRowElement>(null);
+  const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+
+  const submit = () => {
+    if (busy.current) return;
+    const v = (key: string) => (draft[key] ?? "").trim();
+    if (!v("name") && !v("phone")) return void toast.error("Type a name or a phone number first");
+    const fields: Record<string, string> = {};
+    const custom: Record<string, string> = {};
+    for (const col of columns) {
+      if (!v(col.key)) continue;
+      if (isField(col.key)) fields[col.key] = v(col.key);
+      else if (storedInCustom(col.key)) {
+        const value = customValue(col, v(col.key));
+        if (value === null) return void toast.error(`"${col.label}" needs ${col.type === "number" ? "a number" : col.type === "date" ? "a date" : "one of its choices"}`);
+        custom[col.key] = value;
+      }
+    }
+    busy.current = true;
+    create.mutate(
+      {
+        brandId,
+        name: v("name"),
+        phone: v("phone"),
+        source: CRM_MANUAL_SOURCES.find((s) => s === v("source")) ?? "call",
+        stage: CRM_STAGES.find((s) => s === v("stage")) ?? "new",
+        ownerId: v("owner") || null,
+        followUpOn: v("followUp") || null,
+        fields,
+      },
+      {
+        onSuccess: ({ id }) => {
+          if (Object.keys(custom).length) saveCell.mutate({ id, patch: { custom } }, { onError: (e) => toast.error(errText(e, "The lead was added, but some cells were not saved")) });
+          setDraft({});
+          toast.success("Lead added");
+          row.current?.querySelector<HTMLElement>("input")?.focus();
+        },
+        onError: (e) => toast.error(errText(e, "Could not add the lead")),
+        onSettled: () => { busy.current = false; },
+      },
     );
+  };
+
+  const cls = "h-8 w-full min-w-0 bg-transparent px-2 font-normal outline-none placeholder:text-muted-foreground focus:shadow-[inset_0_0_0_2px_hsl(var(--primary))]";
+  const editor = (c: CrmColumn) => {
+    const common = { value: draft[c.key] ?? "", "aria-label": `New lead: ${c.label}`, className: cls };
+    const options =
+      c.key === "source" ? CRM_MANUAL_SOURCES.map((s) => [s, SOURCE_LABEL[s]])
+      : c.key === "stage" ? CRM_STAGES.map((s) => [s, STAGE_LABEL[s]])
+      : c.key === "owner" ? [["", "Unassigned"], ...members.map((m) => [m.id, m.name])]
+      : c.type === "select" ? [["", "—"], ...c.options.map((o) => [o, o])]
+      : null;
+    if (options) {
+      return (
+        <select {...common} onChange={(e) => set(c.key, e.target.value)}>
+          {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      );
+    }
+    if (!editable(c)) return null;
+    return (
+      <input
+        {...common}
+        type={c.type === "date" ? "date" : "text"}
+        inputMode={c.key === "phone" ? "tel" : c.type === "number" ? "decimal" : undefined}
+        placeholder={c.key === "name" ? "Add a lead…" : c.key === "phone" ? "Phone" : ""}
+        maxLength={c.key === "phone" ? 30 : c.key === "name" ? 120 : 200}
+        onChange={(e) => set(c.key, e.target.value)}
+      />
+    );
+  };
+
+  return (
+    <tr
+      ref={row}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || (e.target as HTMLElement).tagName === "BUTTON") return;
+        if (e.key === "Enter") { e.preventDefault(); submit(); }
+        else if (e.key === "Escape") setDraft({});
+      }}
+    >
+      <th scope="row" className="sticky left-0 z-10 border-b border-r bg-muted p-0">
+        <button type="button" aria-label="Save the new lead" title="Save the new lead (Enter)" onClick={submit} className="grid h-8 w-full place-items-center">
+          {draft.name || draft.phone ? <Check className="size-4" /> : <Plus className="size-4" />}
+        </button>
+      </th>
+      {columns.map((c, i) => (
+        <td key={c.key} style={i === 0 ? { left: ROW_HEAD } : undefined} className={cn("h-8 border-b border-r bg-background p-0", i === 0 && "sticky z-10")}>
+          {editor(c)}
+        </td>
+      ))}
+      {canManage && <td className="border-b border-r" />}
+    </tr>
+  );
+}
+
+function cellContent(l: CrmLeadDto, c: CrmColumn, ctx: { defs: CrmSheetColumnDef[]; members: CrmMemberDto[]; categories: CrmCategory[] }): React.ReactNode {
+  const text = textValue(l, c, ctx);
+  if (c.key === "score" && (l.score != null || l.temperature)) {
+    return <TemperatureChip categories={ctx.categories} value={l.temperature} score={l.score} manual={l.scoreManual || l.temperatureManual} />;
   }
   if (c.key === "owner" && !text) return <span className="text-muted-foreground">Unassigned</span>;
   if (c.key === "followUp" && l.followUpOn) {
@@ -557,10 +678,11 @@ function CellEditor({ column, members, initial, onDone }: { column: CrmColumn; m
     },
   };
 
-  if (column.type === "select") {
+  if (["select", "status", "user", "checkbox"].includes(column.type)) {
     const options =
       column.key === "stage" ? CRM_STAGES.map((s) => [s, STAGE_LABEL[s]])
-      : column.key === "owner" ? [["", "Unassigned"], ...members.map((m) => [m.id, m.name])]
+      : column.key === "owner" || column.type === "user" ? [["", "Unassigned"], ...members.map((m) => [m.id, m.name])]
+      : column.type === "checkbox" ? [["", "No"], ["true", "Yes"]]
       : [["", "—"], ...column.options.map((o) => [o, o])];
     return (
       <select
@@ -577,7 +699,7 @@ function CellEditor({ column, members, initial, onDone }: { column: CrmColumn; m
     <input
       {...common}
       type={column.type === "date" ? "date" : "text"}
-      inputMode={column.type === "number" ? "decimal" : undefined}
+      inputMode={["number", "currency", "percent", "rating"].includes(column.type) ? "decimal" : undefined}
       onChange={(e) => setValue(e.target.value)}
     />
   );

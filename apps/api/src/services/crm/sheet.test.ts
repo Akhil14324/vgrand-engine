@@ -45,3 +45,17 @@ describe("customValue", () => {
     expect(customValue(col("select", ["East"]), "South")).toBeNull();
   });
 });
+
+describe("the three follow-up columns", () => {
+  it("puts follow-up 2 and 3 right after 1 in a layout saved before they existed, and renames the old default", () => {
+    const old = CRM_BASE_COLUMNS.filter((c) => !["followUp2", "followUp3"].includes(c.key)).map((c) => (c.key === "followUp" ? { ...c, label: "Follow-up" } : c));
+    const cols = sheetColumns(old);
+    const at = cols.findIndex((c) => c.key === "followUp");
+    expect(cols.slice(at, at + 3).map((c) => c.label)).toEqual(["Follow-up 1", "Follow-up 2", "Follow-up 3"]);
+  });
+
+  it("keeps a name the team chose themselves", () => {
+    const cols = sheetColumns([{ ...CRM_BASE_COLUMNS.find((c) => c.key === "followUp")!, label: "Site call" }]);
+    expect(cols.find((c) => c.key === "followUp")!.label).toBe("Site call");
+  });
+});

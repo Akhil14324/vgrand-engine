@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
-import { CRM_FIELDS, CRM_STAGES, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto } from "@catgpt/types";
+import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { CRM_FIELDS, CRM_PRIORITIES, CRM_PRIORITY_LABEL, CRM_STAGES, leadCode, parseTags, type CrmLeadDto, type CrmLeadUpdateInput, type CrmMemberDto, type CrmPriority } from "@catgpt/types";
+import { apiFetch } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -13,15 +15,37 @@ import { toast } from "@/components/ui/toaster";
 import { useAddLeadNote, useCrmLead, useCrmLeads, useDeleteLead, useMergeLead, useUpdateLead } from "@/lib/crm-hooks";
 import { cn } from "@/lib/utils";
 import { FIELD_LABEL, SOURCE_LABEL, STAGE_LABEL, errText, leadName, when } from "./labels";
+import { useSheetMeta } from "@/lib/crm-sheet-hooks";
+import { useCrmPipelines, useCrmSettings } from "@/lib/crm-intel-hooks";
+import { LeadAiCard, LeadCustomFields, LeadDealCard, LeadNextStepCard, LeadScoreCard } from "./lead-intel";
 
 export function LeadDetail({ id, members, canManage, onGone }: { id: string; members: CrmMemberDto[]; canManage: boolean; onGone: () => void }) {
   const detail = useCrmLead(id);
   const update = useUpdateLead(id);
   const remove = useDeleteLead();
+  const qc = useQueryClient();
+  const [archiving, setArchiving] = useState(false);
+  const brandId = detail.data?.lead.brandId ?? null;
+  const settings = useCrmSettings(brandId);
+  const pipelines = useCrmPipelines(brandId);
+  const meta = useSheetMeta(brandId ?? "");
   if (detail.isError) return <Card className="p-6 text-sm text-muted-foreground">{errText(detail.error, "Could not load this lead")}</Card>;
   if (!detail.data) return <Card className="grid min-h-60 place-items-center p-6 text-sm text-muted-foreground">Loading…</Card>;
   const { lead, activities, messages } = detail.data;
   const save = (patch: CrmLeadUpdateInput) => update.mutate(patch, { onError: (e) => toast.error(errText(e, "Could not save")) });
+  // Archived leads leave the lists and reminders but keep everything; the Sheets View shows them.
+  const setArchived = async (archived: boolean) => {
+    setArchiving(true);
+    try {
+      await apiFetch("/crm/sheet/archive", { method: "POST", json: { brandId: lead.brandId, ids: [lead.id], archived } });
+      toast.success(archived ? "Lead archived" : "Lead restored");
+      await qc.invalidateQueries({ queryKey: ["crm"] });
+    } catch (e) {
+      toast.error(errText(e, archived ? "Could not archive" : "Could not restore"));
+    } finally {
+      setArchiving(false);
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -30,10 +54,12 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-display text-base font-semibold">{leadName(lead)}</h2>
             <p className="text-xs text-muted-foreground">
+              <span className="font-mono">{leadCode(lead.number)}</span> ·{" "}
               {lead.phone ? <a className="underline" href={`tel:+${lead.phone}`}>+{lead.phone}</a> : "No phone number yet"}
               {lead.instagram && <> · <a className="underline" href={`https://instagram.com/${lead.instagram}`} target="_blank" rel="noreferrer">@{lead.instagram}</a></>}
             </p>
           </div>
+          {lead.archivedAt && <Badge variant="muted">Archived</Badge>}
           <Badge variant="muted">{SOURCE_LABEL[lead.source]}</Badge>
           {lead.phone && (
             <Button size="sm" variant="outline" asChild>
@@ -41,7 +67,7 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
             </Button>
           )}
         </div>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2">
           <label className="space-y-1 text-xs font-medium">
             Stage
             <Select value={lead.stage} onChange={(e) => save({ stage: e.target.value as CrmLeadDto["stage"] })}>
@@ -57,11 +83,23 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
             </Select>
           </label>
           <FollowUp key={lead.followUpOn ?? "none"} value={lead.followUpOn} onSave={(followUpOn) => save({ followUpOn })} />
+          <label className="space-y-1 text-xs font-medium">
+            Priority
+            <Select value={lead.priority ?? ""} onChange={(e) => save({ priority: (e.target.value || null) as CrmPriority | null })}>
+              <option value="">None</option>
+              {CRM_PRIORITIES.map((p) => <option key={p} value={p}>{CRM_PRIORITY_LABEL[p]}</option>)}
+            </Select>
+          </label>
         </div>
       </Card>
 
+      <LeadNextStepCard detail={detail.data} />
+      {settings.data && <LeadScoreCard detail={detail.data} settings={settings.data.settings} />}
+      {pipelines.data && pipelines.data.items.length > 0 && <LeadDealCard lead={lead} pipelines={pipelines.data.items} currency={settings.data?.settings.currency ?? "INR"} />}
       <DetailsForm lead={lead} />
+      {meta.data && <LeadCustomFields detail={detail.data} defs={meta.data.columns} members={members} />}
       <Notes id={id} />
+      <LeadAiCard lead={lead} />
 
       <Card className="space-y-2 p-4">
         <h3 className="text-sm font-semibold">History</h3>
@@ -93,6 +131,9 @@ export function LeadDetail({ id, members, canManage, onGone }: { id: string; mem
 
       <Merge lead={lead} />
 
+      <Button size="sm" variant="outline" className="mr-2" disabled={archiving} onClick={() => void setArchived(!lead.archivedAt)}>
+        {lead.archivedAt ? <><ArchiveRestore className="size-4" /> Restore lead</> : <><Archive className="size-4" /> Archive lead</>}
+      </Button>
       {canManage && (
         <Button
           size="sm"
@@ -131,6 +172,9 @@ function FollowUp({ value, onSave }: { value: string | null; onSave: (v: string 
 const formOf = (l: CrmLeadDto) => ({
   name: l.name ?? "",
   phone: l.phone ? `+${l.phone}` : "",
+  email: l.email ?? "",
+  company: l.company ?? "",
+  tags: l.tags.join(", "),
   ...(Object.fromEntries(CRM_FIELDS.map((k) => [k, l.fields[k] ?? ""])) as Record<(typeof CRM_FIELDS)[number], string>),
 });
 
@@ -154,6 +198,9 @@ function DetailsForm({ lead }: { lead: CrmLeadDto }) {
     const patch: CrmLeadUpdateInput = {};
     if (draft.name !== base.name) patch.name = draft.name;
     if (draft.phone !== base.phone) patch.phone = draft.phone;
+    if (draft.email !== base.email) patch.email = draft.email;
+    if (draft.company !== base.company) patch.company = draft.company;
+    if (draft.tags !== base.tags) patch.tags = parseTags(draft.tags);
     const changed = CRM_FIELDS.filter((k) => draft[k] !== base[k]);
     if (changed.length) patch.fields = Object.fromEntries(changed.map((k) => [k, draft[k]]));
     update.mutate(patch, {
@@ -170,7 +217,7 @@ function DetailsForm({ lead }: { lead: CrmLeadDto }) {
   const box = (key: keyof typeof draft, label: string) => (
     <label key={key} className="space-y-1 text-xs font-medium">
       {label}
-      <Input value={draft[key]} maxLength={key === "phone" ? 30 : key === "name" ? 120 : 200} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+      <Input value={draft[key]} type={key === "email" ? "email" : "text"} placeholder={key === "tags" ? "tag, another tag" : undefined} maxLength={key === "phone" ? 30 : key === "name" || key === "company" ? 120 : 200} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
     </label>
   );
 
@@ -187,6 +234,9 @@ function DetailsForm({ lead }: { lead: CrmLeadDto }) {
         <div className="grid gap-2 sm:grid-cols-2">
           {box("name", "Name")}
           {box("phone", "Phone")}
+          {box("email", "Email")}
+          {box("company", "Company")}
+          {box("tags", "Tags")}
           {CRM_FIELDS.map((k) => box(k, FIELD_LABEL[k]))}
         </div>
         <Button type="submit" size="sm" disabled={!dirty || update.isPending}>{update.isPending ? "Saving…" : "Save details"}</Button>

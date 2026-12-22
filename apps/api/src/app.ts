@@ -40,18 +40,23 @@ import { videoPlanRoutes } from "./routes/video-plan.js";
 import { shortsRoutes } from "./routes/shorts.js";
 import { shortsPublicRoutes } from "./routes/shorts-public.js";
 import { youtubePublicRoutes, youtubeRoutes } from "./routes/youtube.js";
+import { creatorStripPublicRoutes, creatorStripRoutes } from "./routes/creator-strip.js";
 import { shortsReelRoutes } from "./routes/shorts-reels.js";
 import { igAutomationRoutes } from "./routes/ig-automation.js";
 import { igWebhookRoutes } from "./routes/ig-webhook.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
 import { crmRoutes } from "./routes/crm.js";
+import { crmSheetRoutes } from "./routes/crm-sheet.js";
+import { crmIntelRoutes } from "./routes/crm-intel.js";
 import { reviewQrPublicRoutes, reviewQrRoutes } from "./routes/review-qr.js";
 import { agentMemoryRoutes } from "./routes/agent-memory.js";
 import { agentRoutes } from "./routes/agents.js";
 import { marketingAgentRoutes } from "./routes/marketing-agents.js";
+import { shootingGuideRoutes } from "./routes/shooting-guides.js";
 import { seoRoutes } from "./routes/seo.js";
 import { whatsappWebhookRoutes } from "./routes/whatsapp-webhook.js";
 import { missedCallWebhookRoutes } from "./routes/missed-call-webhook.js";
+import { websiteWebhookRoutes } from "./routes/website-webhook.js";
 import { integrationRoutes } from "./routes/integrations.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
@@ -175,17 +180,23 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(igWebhookRoutes);
   await app.register(whatsappRoutes);
   await app.register(crmRoutes);
+  await app.register(crmSheetRoutes);
+  await app.register(crmIntelRoutes);
   await app.register(reviewQrRoutes);
   await app.register(reviewQrPublicRoutes);
   await app.register(marketingAgentRoutes);
   await app.register(agentRoutes);
   await app.register(agentMemoryRoutes);
   await app.register(seoRoutes);
+  await app.register(shootingGuideRoutes);
   await app.register(whatsappWebhookRoutes);
   await app.register(missedCallWebhookRoutes);
+  await app.register(websiteWebhookRoutes);
   await app.register(socialCallbackRoutes);
   await app.register(notificationRoutes);
   await app.register(integrationRoutes);
+  await app.register(creatorStripRoutes);
+  await app.register(creatorStripPublicRoutes);
 
   return app;
 }

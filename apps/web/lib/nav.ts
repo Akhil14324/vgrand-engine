@@ -19,6 +19,8 @@ import {
   Store,
   QrCode,
   Youtube,
+  PanelBottom,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 
@@ -53,6 +55,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { icon: Clapperboard, label: "Reels", href: "/reels" },
       { icon: Film, label: "Shorts Factory", href: "/shorts" },
       { icon: Youtube, label: "YouTube", href: "/youtube" },
+      { icon: PanelBottom, label: "Creator Strip", href: "/creator-strip" },
       { icon: MessageCircleReply, label: "IG Automations", href: "/automations" },
       { icon: MessagesSquare, label: "WhatsApp", href: "/whatsapp" },
       { icon: Bot, label: "Marketing Agents", href: "/marketing-agents" },
@@ -66,5 +69,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { icon: ListChecks, label: "Execution", href: "/execution" },
       { icon: TrendingUp, label: "Growth", href: "/growth" },
     ],
+  },
+  {
+    icon: Wrench,
+    label: "Tools",
+    items: [{ icon: Clapperboard, label: "AI Shooting Director", href: "/tools/shooting-guide" }],
   },
 ];

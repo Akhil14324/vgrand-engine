@@ -18,6 +18,15 @@ const lead = (over: Partial<CrmLeadDto> = {}): CrmLeadDto => ({
   custom: {},
   sourceCode: null,
   score: 82,
+  number: 1,
+  email: null,
+  company: null,
+  priority: null,
+  tags: [],
+  lastContactedAt: null,
+  archivedAt: null,
+  temperature: null, temperatureManual: false, scoreManual: false, autoScore: null, scoreReasons: [], pipelineId: null, pipelineStage: null, stageChangedAt: null, dealValue: null, dealProbability: null, expectedCloseOn: null, closedAt: null, nextAction: null, followUpEveryDays: null, lostReason: null,
+  updatedAt: "2026-12-08T11:30:00.000Z",
   createdAt: "2026-12-01T09:00:00.000Z",
   lastActivityAt: "2026-12-08T11:30:00.000Z",
   ...over,
@@ -34,7 +43,7 @@ describe("CRM Excel layout", () => {
     expect(leads!.name).toBe("Leads - V Grand Infra");
     expect(row).toMatchObject({
       Name: "Ramesh", Phone: "+919876543210", Source: "WhatsApp", Stage: "Site visit", Score: 82, Owner: "Ravi",
-      "Follow-up": "2026-12-12", Requirement: "70L · 3 BHK", Added: "2026-12-01", "Last activity": "2026-12-08",
+      "Follow-up 1": "2026-12-12", Requirement: "70L · 3 BHK", Added: "2026-12-01", "Last activity": "2026-12-08",
     });
   });
 
