@@ -5,7 +5,7 @@
  * both stay in step while the video plays.
  */
 import {
-  WORLD_D_M, WORLD_W_M, actorPosAt, describeSetup, effectiveLights, guideLang, guideTimeline, labelsFor, LIGHT_HINT, LIGHT_SIDE_LABEL, lensMm, mx, my, rigAt, sceneAt,
+  WORLD_W_M, actorPosAt, describeSetup, effectiveLights, guideLang, guideTimeline, labelsFor, LIGHT_HINT, LIGHT_SIDE_LABEL, lensMm, mx, my, rigAt, sceneAt,
   type Guide, type GuideCharacter, type GuideLight, type GuideScene, type LocationType,
 } from "@catgpt/types";
 import { ACCENT, FONT, LW, SHIRT, arrow, box, chip, circle, clamp, drawIcon, rr, wrap, type Ctx } from "./guide-draw";
@@ -497,7 +497,7 @@ function drawInfo(c: Ctx, g: Guide, s: GuideScene, r: Rect, local: number) {
   let x = x0;
   const row = (items: string[], fill: string, size: number) => {
     x = x0;
-    let rowH = size + 14;
+    const rowH = size + 14;
     for (const t of items) {
       c.font = `700 ${size}px ${FONT}`;
       const w = c.measureText(t).width + 22;
