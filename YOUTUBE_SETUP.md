@@ -59,3 +59,14 @@ No new service, worker process or Redis is needed: the uploader, scheduler, retr
 - More quota: fill in the YouTube API Services audit and quota-extension form in Google Cloud (IAM & Admin → Quotas → YouTube Data API v3).
 
 Sources: YouTube Data API quota calculator and revision history, `videos.insert`, `videos.update`, `thumbnails.set`, `playlistItems.insert`, the resumable upload guide (developers.google.com/youtube), and Google's sensitive-scope verification guide.
+
+## 5. Insights, Viral finder, Discover and many channels
+
+New tabs on `/youtube` (no new variables, no migration):
+
+- **Insights**: all channels side by side (stored stats, no quota) plus one channel's YouTube Analytics (views, watch time, subscribers, top videos, change against the previous period). Needs the `yt-analytics.readonly` permission on the channel.
+- **Viral finder**: breakout videos from YouTube's trending list (1 unit), from channels you watch (2-3 units per channel, each video scored against that channel's median views), or from a keyword search (101 units, cached 6 hours). Watched channels are saved in the browser.
+- **Discover channels**: channel search by niche (101 units, cached 12 hours).
+- **Searches never use the publishing reserve**: a 100-unit search is refused once fewer than 2,500 units of the day's budget remain, so scheduled uploads keep working.
+- **Up to 50 channels** per account. The Connect button answers with an error at 50 (reconnecting an existing channel still works). The 100-uploads-per-day project quota is shared, so the Insights tab shows each channel's fair share (95 / active channels) and warns when the daily limits add up to more than that. "Change settings for many" applies daily/weekly limits, pause and approval to a selection of channels at once.
+- Endpoints: `GET /youtube/fleet`, `GET /youtube/channels/:id/insights?days=`, `GET /youtube/viral`, `GET /youtube/discover`, `PATCH /youtube/channels-bulk`.

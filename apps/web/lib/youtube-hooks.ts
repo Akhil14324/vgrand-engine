@@ -5,15 +5,21 @@ import type {
   CreateYoutubeUploadRequest,
   UpdateYoutubeUploadRequest,
   YoutubeChannelDto,
+  YoutubeBulkSettingsRequest,
+  YoutubeBulkSettingsResult,
   YoutubeChannelSettingsPatch,
+  YoutubeDiscoverDto,
   YoutubeEventDto,
   YoutubeFileDto,
+  YoutubeFleetDto,
+  YoutubeInsightsDto,
   YoutubeKind,
   YoutubeOverviewDto,
   YoutubePlaylistDto,
   YoutubeSuggestionsDto,
   YoutubeUploadDto,
   YoutubeUploadStatus,
+  YoutubeViralDto,
   YoutubeVideoDto,
 } from "@catgpt/types";
 import { apiFetch, openSocialConnectPopup } from "@/lib/api";
@@ -208,3 +214,55 @@ export function formatInZone(iso: string | null, tz?: string): string {
 }
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+/* --------------------------- insights, viral finder, discover --------------------------- */
+
+export const useYoutubeFleet = (enabled = true) =>
+  useQuery({ queryKey: [KEY, "fleet"], enabled, staleTime: 30_000, queryFn: () => apiFetch<YoutubeFleetDto>("/youtube/fleet") });
+
+export const useYoutubeInsights = (channelId: string | null, days: number) =>
+  useQuery({
+    queryKey: [KEY, "insights", channelId, days],
+    enabled: !!channelId,
+    staleTime: 10 * 60_000,
+    retry: false,
+    queryFn: () => apiFetch<YoutubeInsightsDto>(`/youtube/channels/${channelId}/insights?days=${days}`),
+  });
+
+export interface ViralFilters {
+  source: "trending" | "watchlist" | "search";
+  region: string;
+  categoryId?: string;
+  q?: string;
+  channels?: string;
+  days: number;
+  shortsOnly: boolean;
+}
+
+/** Runs only when `enabled` (the user pressed Search): a keyword search costs 100 YouTube units. */
+export const useYoutubeViral = (f: ViralFilters, enabled: boolean) =>
+  useQuery({
+    queryKey: [KEY, "viral", f],
+    enabled,
+    staleTime: 30 * 60_000,
+    retry: false,
+    queryFn: () => {
+      const p = new URLSearchParams({ source: f.source, region: f.region, days: String(f.days), shortsOnly: String(f.shortsOnly) });
+      if (f.categoryId) p.set("categoryId", f.categoryId);
+      if (f.q) p.set("q", f.q);
+      if (f.channels) p.set("channels", f.channels);
+      return apiFetch<YoutubeViralDto>(`/youtube/viral?${p}`);
+    },
+  });
+
+export const useYoutubeDiscover = (q: string, region: string, enabled: boolean) =>
+  useQuery({
+    queryKey: [KEY, "discover", q, region],
+    enabled: enabled && q.trim().length >= 2,
+    staleTime: 12 * 3_600_000,
+    retry: false,
+    queryFn: () => apiFetch<YoutubeDiscoverDto>(`/youtube/discover?${new URLSearchParams({ q: q.trim(), region })}`),
+  });
+
+export const useBulkChannelSettings = () =>
+  useYtMutation((b: YoutubeBulkSettingsRequest) => apiFetch<YoutubeBulkSettingsResult>("/youtube/channels-bulk", { method: "PATCH", json: b }));

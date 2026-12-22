@@ -30,6 +30,7 @@ import {
 } from "../services/social/accounts.js";
 import { SocialConnectError } from "../services/social/errors.js";
 import { ensureChannelForAccount } from "../services/youtube/channels.js";
+import { assertYoutubeChannelRoom } from "../services/youtube/insights.js";
 import { suggestBestTimes } from "../services/social/best-times.js";
 import { generateSocialPreviews } from "../services/social/preview.js";
 import {
@@ -189,6 +190,7 @@ export async function socialRoutes(app: FastifyInstance) {
       throw badRequest(`${connector} publishing is not configured on this server`);
     }
     await assertCanConnect(req.userId, workspaceId ?? null);
+    if (connector === "youtube") await assertYoutubeChannelRoom(req.userId);
 
     const redirectUri = callbackUrl(connector);
     const pkce = connector === "x" ? generatePkce() : null;
