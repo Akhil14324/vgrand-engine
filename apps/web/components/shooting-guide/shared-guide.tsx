@@ -14,7 +14,7 @@ export function SharedGuide({ guide }: { guide: Guide }) {
   const player = usePlayer(guide);
   const [sel, setSel] = useState(0);
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,620px)_minmax(0,1fr)]">
       <div className="space-y-3 lg:sticky lg:top-2 lg:self-start">
         <PlayerCanvas guide={guide} player={player} />
         <PlayerControls guide={guide} player={player} selected={sel} onSelect={setSel} />

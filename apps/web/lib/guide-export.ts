@@ -1,8 +1,9 @@
 import {
-  ACTION_LABEL, ANGLE_LABEL, LOCATION_LABEL, MOVE_LABEL, POSITION_LABEL, SHOT_LABEL, TRANSITION_LABEL, formatClock, guideLanguageLabel, guideTimeline, guideTotalSec, type Guide,
+  LIGHT_HINT, LIGHT_SIDE_LABEL, describeSetup, formatClock, guideLang, guideLanguageLabel, guideTimeline, guideTotalSec, labelsFor, type Guide,
 } from "@catgpt/types";
 import { apiFetchBlob } from "./api";
-import { canvasSize, preloadGuideImages, renderGuide, sceneFrameDataUrl, type RenderOpts } from "./guide-engine";
+import { preloadGuideImages, type RenderOpts } from "./guide-engine";
+import { renderView, sceneViewFrameDataUrl, viewSize, type GuideView } from "./guide-dual";
 
 export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -24,8 +25,8 @@ export function stripMedia(g: Guide): Guide {
 
 const FRAME_OPTS: RenderOpts = { hud: true, subtitles: true };
 
-export function downloadFrame(g: Guide, index: number) {
-  const url = sceneFrameDataUrl(g, index, FRAME_OPTS, 1, "image/png");
+export function downloadFrame(g: Guide, index: number, view: GuideView = "dual") {
+  const url = sceneViewFrameDataUrl(g, index, FRAME_OPTS, view, 1, "image/png");
   const a = document.createElement("a");
   a.href = url;
   a.download = `scene-${String(index + 1).padStart(2, "0")}-${fileSlug(g.scenes[index]!.title)}.png`;
@@ -34,17 +35,18 @@ export function downloadFrame(g: Guide, index: number) {
 
 export async function downloadFramesZip(g: Guide) {
   await preloadGuideImages(g);
-  const frames = g.scenes.map((_, i) => sceneFrameDataUrl(g, i, FRAME_OPTS, 0.7, "image/png"));
+  const frames = g.scenes.map((_, i) => sceneViewFrameDataUrl(g, i, FRAME_OPTS, "dual", 0.7, "image/png"));
   const blob = await apiFetchBlob("/shooting-guides/frames-zip", { method: "POST", json: { guide: stripMedia(g), frames } });
   saveBlob(blob, `${fileSlug(g.title)}-frames.zip`);
 }
 
-const latinish = (code: number) => code <= 0x24f || (code >= 0x2000 && code <= 0x206f) || (code >= 0x20a0 && code <= 0x20cf);
-export const needsPrintView = (g: Guide) => g.scenes.some((s) => [...`${s.dialogue}${s.title}${s.visuals}${s.actorActions}${s.location}`].some((ch) => !latinish(ch.codePointAt(0)!)));
+const latinish = (code: number) => code <= 0x24f || (code >= 0x2000 && code <= 0x206f) || (code >= 0x20a0 && code <= 0x20cf) || (code >= 0x0c00 && code <= 0x0c7f);
+/** The PDF fonts cover Latin and Telugu; any other alphabet goes through the browser print view. */
+export const needsPrintView = (g: Guide) => g.scenes.some((s) => [...`${s.dialogue}${s.title}${s.visuals}${s.actorActions}${s.location}${s.lighting}`].some((ch) => !latinish(ch.codePointAt(0)!)));
 
 export async function downloadPdf(g: Guide) {
   await preloadGuideImages(g);
-  const frames = g.scenes.map((_, i) => sceneFrameDataUrl(g, i, FRAME_OPTS, 0.5, "image/jpeg"));
+  const frames = g.scenes.map((_, i) => sceneViewFrameDataUrl(g, i, FRAME_OPTS, "dual", 0.55, "image/jpeg"));
   const blob = await apiFetchBlob("/shooting-guides/pdf", { method: "POST", json: { guide: stripMedia(g), frames } });
   saveBlob(blob, `${fileSlug(g.title)}-shooting-plan.pdf`);
 }
@@ -55,26 +57,30 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 export async function openPrintView(g: Guide) {
   await preloadGuideImages(g);
   const slots = guideTimeline(g);
+  const lang = guideLang(g);
+  const L = labelsFor(lang);
   const row = (k: string, v: string) => (v.trim() ? `<tr><th>${esc(k)}</th><td>${esc(v).replace(/\n/g, "<br>")}</td></tr>` : "");
   const scenes = g.scenes
     .map((s, i) => {
-      const img = sceneFrameDataUrl(g, i, FRAME_OPTS, 0.45, "image/jpeg");
-      return `<section><h2>Scene ${i + 1}: ${esc(s.title)} <small>${formatClock(slots[i]!.start)}-${formatClock(slots[i]!.end)} (${s.durationSec.toFixed(1)}s)</small></h2>
-<div class="r"><img src="${img}"/><table>
-${row(s.voice === "on_camera" ? "Dialogue (on camera)" : "Voiceover", s.dialogue)}${row("Visuals", s.visuals)}
-${row("Camera", `${SHOT_LABEL[s.camera.shot]}, ${ANGLE_LABEL[s.camera.angle]}, ${MOVE_LABEL[s.camera.move]}, from ${POSITION_LABEL[s.camera.position]}${s.camera.lens ? ", " + s.camera.lens : ""}. ${s.camera.notes}`)}
-${row("Actors", s.characters.map((c) => `${c.name}${c.role ? ` (${c.role})` : ""}: ${ACTION_LABEL[c.action]}`).join("; "))}
-${row("Actor actions", s.actorActions)}${row("Location", `${s.location} (${LOCATION_LABEL[s.locationType]})`)}${row("Lighting", s.lighting)}${row("Props", s.props.join(", "))}
-${row("Text on screen", s.overlays.map((o) => `"${o.text}"`).join("; "))}${row("Editing", s.editing)}${row("Sound", s.sound)}
-${i < g.scenes.length - 1 ? row("Transition", TRANSITION_LABEL[s.transition.type]) : ""}
-</table></div></section>`;
+      const img = sceneViewFrameDataUrl(g, i, FRAME_OPTS, "dual", 0.5, "image/jpeg");
+      const setup = describeSetup(s, L, LIGHT_SIDE_LABEL[lang], LIGHT_HINT[lang]);
+      return `<section><h2>${esc(L.ui.scene)} ${i + 1}: ${esc(s.title)} <small>${formatClock(slots[i]!.start)}-${formatClock(slots[i]!.end)} (${s.durationSec.toFixed(1)}s)</small></h2>
+<img src="${img}"/><table>
+${row(s.voice === "on_camera" ? L.ui.dialogueOnCamera : L.ui.voiceover, s.dialogue)}${row(L.ui.visuals, s.visuals)}
+${row(L.ui.camera, `${L.shot[s.camera.shot]}, ${L.angle[s.camera.angle]}, ${L.move[s.camera.move]}, ${L.position[s.camera.position]}, ${setup.lens}. ${s.camera.notes}`)}
+${row(L.ui.distance, setup.distance)}${row(L.ui.height, setup.height)}${row(L.ui.lights, setup.lights.join("; "))}
+${row(L.ui.actors, s.characters.map((c) => `${c.name}${c.role ? ` (${c.role})` : ""}: ${L.action[c.action]}`).join("; "))}
+${row(L.ui.actorActions, s.actorActions)}${row(L.ui.location, `${s.location} (${L.location[s.locationType]})`)}${row(L.ui.lighting, s.lighting)}${row(L.ui.props, s.props.join(", "))}
+${row(L.ui.textOnScreen, s.overlays.map((o) => `"${o.text}"`).join("; "))}${row(L.ui.editing, s.editing)}${row(L.ui.sound, s.sound)}
+${i < g.scenes.length - 1 ? row(L.ui.transition, L.transition[s.transition.type]) : ""}
+</table></section>`;
     })
     .join("");
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(g.title)}</title><style>
-body{font-family:system-ui,'Noto Sans','Noto Sans Devanagari','Noto Sans Telugu',sans-serif;margin:24px;color:#111}h1{margin:0}small{color:#666;font-weight:400;font-size:12px}
-section{break-inside:avoid;margin:18px 0;border-top:1px solid #ddd;padding-top:10px}.r{display:flex;gap:14px;align-items:flex-start}img{width:200px;border-radius:6px}
+body{font-family:system-ui,'Noto Sans','Noto Sans Devanagari','Noto Sans Telugu','Nirmala UI',sans-serif;margin:24px;color:#111}h1{margin:0}small{color:#666;font-weight:400;font-size:12px}
+section{break-inside:avoid;margin:18px 0;border-top:1px solid #ddd;padding-top:10px}img{width:100%;max-width:640px;border-radius:6px;display:block;margin:6px 0}
 table{border-collapse:collapse;font-size:12px}th{text-align:left;color:#666;padding:2px 10px 2px 0;vertical-align:top;white-space:nowrap}td{padding:2px 0}</style></head><body>
-<h1>${esc(g.title)}</h1><p>${esc(g.summary)}</p><p><small>${g.scenes.length} scenes | ${formatClock(guideTotalSec(g))} | ${g.aspect} | ${esc(guideLanguageLabel(g.language))}</small></p>${scenes}
+<h1>${esc(g.title)}</h1><p>${esc(g.summary)}</p><p><small>${g.scenes.length} ${esc(L.ui.scenes)} | ${formatClock(guideTotalSec(g))} | ${g.aspect} | ${esc(guideLanguageLabel(g.language))}</small></p>${scenes}
 <script>window.onload=()=>setTimeout(()=>window.print(),400)</script></body></html>`;
   const w = window.open("", "_blank");
   if (!w) throw new Error("Allow pop-ups to open the print view");
@@ -106,12 +112,12 @@ function pickMime(): { mime: string; ext: "mp4" | "webm" } | null {
  * recorded AI voice the narration is mixed in; the result is converted to H.264
  * MP4 on the server when the browser can only record WebM.
  */
-export async function exportMp4(g: Guide, opts: RenderOpts, onProgress: (p: Mp4Progress) => void, signal?: { cancelled: boolean }): Promise<{ blob: Blob; ext: "mp4" | "webm"; note?: string }> {
+export async function exportMp4(g: Guide, opts: RenderOpts, onProgress: (p: Mp4Progress) => void, signal?: { cancelled: boolean }, view: GuideView = "dual"): Promise<{ blob: Blob; ext: "mp4" | "webm"; note?: string }> {
   const pick = pickMime();
   if (!pick) throw new Error("This browser cannot record video. Use a recent Chrome, Edge or Safari.");
   onProgress({ stage: "preparing", pct: 0 });
   await preloadGuideImages(g);
-  const size = canvasSize(g);
+  const size = viewSize(g, view);
   const canvas = document.createElement("canvas");
   canvas.width = size.w;
   canvas.height = size.h;
@@ -143,7 +149,7 @@ export async function exportMp4(g: Guide, opts: RenderOpts, onProgress: (p: Mp4P
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const stopped = new Promise<void>((res) => (rec.onstop = () => res()));
-  renderGuide(canvas, g, 0, opts);
+  renderView(canvas, g, 0, opts, view);
   rec.start(500);
   const t0 = performance.now();
   if (actx) {
@@ -159,13 +165,13 @@ export async function exportMp4(g: Guide, opts: RenderOpts, onProgress: (p: Mp4P
     const tick = () => {
       const t = (performance.now() - t0) / 1000;
       if (signal?.cancelled || t >= total) return resolve();
-      renderGuide(canvas, g, Math.min(t, total - 0.001), opts);
+      renderView(canvas, g, Math.min(t, total - 0.001), opts, view);
       onProgress({ stage: "recording", pct: Math.round((t / total) * 100) });
       requestAnimationFrame(tick);
     };
     tick();
   });
-  renderGuide(canvas, g, total - 0.001, opts);
+  renderView(canvas, g, total - 0.001, opts, view);
   await new Promise((r) => setTimeout(r, 250));
   rec.stop();
   await stopped;

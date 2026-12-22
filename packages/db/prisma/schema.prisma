@@ -38,12 +38,12 @@ model User {
   shortsChannels    ShortsChannel[]
   shortsReels       ShortsReel[]
   creatorStrips     CreatorStrip[]
-  shootingGuides    ShootingGuide[]
   shortsSettings    ShortsSettings?
   shortsReports     ShortsReport[]
   notifications     Notification[]
   pushDevices       PushDevice[]
   notificationPrefs NotificationPreference?
+  shootingGuides    ShootingGuide[]
 }
 
 // A brand profile: guided questionnaire answers + a compact digest that is

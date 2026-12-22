@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, Clapperboard, Download, FileText, Film, Image as ImageIcon, Link2, Loader2, Mic, Printer, Save, Share2 } from "lucide-react";
 import {
-  ACTION_LABEL, ANGLE_LABEL, LOCATION_LABEL, MOVE_LABEL, POSITION_LABEL, SHOT_LABEL, TRANSITION_LABEL, estimateVoiceCost, formatClock, guideTimeline, guideTotalSec, normalizeGuide, newSceneId,
+  estimateVoiceCost, formatClock, guideTimeline, guideTotalSec, normalizeGuide, newSceneId,
   type Guide, type GuideConfigDto, type GuideDetailDto, type GuideScene,
 } from "@catgpt/types";
 import { Badge } from "@/components/ui/badge";
@@ -102,7 +102,7 @@ export function Workspace({ guide, setGuide, script, saved, onSaved, config, not
     cancel.current = { cancelled: false };
     setMp4({ stage: "preparing", pct: 0 });
     try {
-      const r = await exportMp4(guide, { hud: player.hud, subtitles: player.subs }, setMp4, cancel.current);
+      const r = await exportMp4(guide, { hud: player.hud, subtitles: player.subs }, setMp4, cancel.current, player.view);
       saveBlob(r.blob, `${fileSlug(guide.title)}.${r.ext}`);
       if (r.note) toast.info(r.note);
       else toast.success("Video downloaded");
@@ -169,7 +169,7 @@ export function Workspace({ guide, setGuide, script, saved, onSaved, config, not
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,620px)_minmax(0,1fr)]">
         <div className="space-y-3 lg:sticky lg:top-2 lg:self-start">
           <PlayerCanvas guide={guide} player={player} />
           <PlayerControls guide={guide} player={player} selected={index} onSelect={setSel} />
@@ -177,7 +177,7 @@ export function Workspace({ guide, setGuide, script, saved, onSaved, config, not
             <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Download and share</div>
             <div className="grid grid-cols-2 gap-2">
               <Button size="sm" onClick={() => void doMp4()} disabled={!!mp4}><Film /> MP4 video</Button>
-              <Button size="sm" variant="outline" disabled={busy === "PDF"} onClick={() => void run("PDF", () => (needsPrintView(guide) ? (toast.info("This script uses a non-Latin alphabet, so the print view opens: choose Save as PDF."), openPrintView(guide)) : downloadPdf(guide)))}>{busy === "PDF" ? <Loader2 className="animate-spin" /> : <FileText />} Shooting plan PDF</Button>
+              <Button size="sm" variant="outline" disabled={busy === "PDF"} onClick={() => void run("PDF", () => (needsPrintView(guide) ? (toast.info("This script uses an alphabet the PDF fonts do not cover, so the print view opens: choose Save as PDF."), openPrintView(guide)) : downloadPdf(guide)))}>{busy === "PDF" ? <Loader2 className="animate-spin" /> : <FileText />} Shooting plan PDF</Button>
               <Button size="sm" variant="outline" disabled={busy === "ZIP"} onClick={() => void run("ZIP", () => downloadFramesZip(guide))}>{busy === "ZIP" ? <Loader2 className="animate-spin" /> : <Download />} All frames (ZIP)</Button>
               <Button size="sm" variant="outline" onClick={() => void run("Print", () => openPrintView(guide))}><Printer /> Print view</Button>
             </div>

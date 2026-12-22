@@ -49,7 +49,7 @@ export type CameraMove = (typeof CAMERA_MOVES)[number];
 export const CAMERA_POSITIONS = ["front", "front_left", "front_right", "side_left", "side_right", "behind"] as const;
 export type CameraPosition = (typeof CAMERA_POSITIONS)[number];
 
-export const LOCATION_TYPES = ["studio", "office", "meeting_room", "living_room", "kitchen", "bedroom", "building_exterior", "house_exterior", "street", "outdoor", "store"] as const;
+export const LOCATION_TYPES = ["studio", "office", "meeting_room", "living_room", "kitchen", "bedroom", "building_exterior", "house_exterior", "street", "outdoor", "store", "hospital"] as const;
 export type LocationType = (typeof LOCATION_TYPES)[number];
 export const TIMES_OF_DAY = ["day", "golden_hour", "night", "indoor"] as const;
 export type TimeOfDay = (typeof TIMES_OF_DAY)[number];
@@ -60,8 +60,16 @@ export type CharAction = (typeof CHAR_ACTIONS)[number];
 export const PROP_ICONS = [
   "phone", "camera", "tripod", "ring_light", "mic", "laptop", "tv", "whiteboard", "chart", "document", "key", "house", "building", "car", "couch", "chair", "table", "bed", "plant", "lamp",
   "coffee", "box", "bag", "sign", "money", "pin", "heart", "star", "check", "clock", "door", "window", "tree", "logo",
+  "medical", "stethoscope", "monitor", "wheelchair",
 ] as const;
 export type PropIcon = (typeof PROP_ICONS)[number];
+
+export const CHAR_OUTFITS = ["casual", "doctor", "nurse", "suit", "patient"] as const;
+export type CharOutfit = (typeof CHAR_OUTFITS)[number];
+
+/** Lighting gear the director view can place: key / fill / back are the three-point roles. */
+export const LIGHT_TYPES = ["key", "fill", "back", "sun", "reflector", "practical", "ring"] as const;
+export type LightType = (typeof LIGHT_TYPES)[number];
 
 export const TRANSITIONS = ["cut", "fade", "dissolve", "wipe_left", "wipe_right", "slide_left", "slide_right", "zoom", "whip"] as const;
 export type TransitionType = (typeof TRANSITIONS)[number];
@@ -83,7 +91,7 @@ export const MOVE_LABEL: Record<CameraMove, string> = {
 export const POSITION_LABEL: Record<CameraPosition, string> = { front: "Front", front_left: "Front-left", front_right: "Front-right", side_left: "Left side", side_right: "Right side", behind: "Behind" };
 export const TRANSITION_LABEL: Record<TransitionType, string> = { cut: "Hard cut", fade: "Fade", dissolve: "Dissolve", wipe_left: "Wipe left", wipe_right: "Wipe right", slide_left: "Slide left", slide_right: "Slide right", zoom: "Zoom", whip: "Whip" };
 export const ACTION_LABEL: Record<CharAction, string> = { stand: "Stands", talk: "Talks to camera", walk: "Walks", point: "Points", wave: "Waves", present: "Presents (open hands)", hold_phone: "Holds phone", sit: "Sits", celebrate: "Celebrates", think: "Thinks", look_around: "Looks around" };
-export const LOCATION_LABEL: Record<LocationType, string> = { studio: "Studio / plain backdrop", office: "Office", meeting_room: "Meeting room", living_room: "Living room", kitchen: "Kitchen", bedroom: "Bedroom", building_exterior: "Building exterior", house_exterior: "House / villa exterior", street: "Street", outdoor: "Outdoor / park", store: "Store / showroom" };
+export const LOCATION_LABEL: Record<LocationType, string> = { studio: "Studio / plain backdrop", office: "Office", meeting_room: "Meeting room", living_room: "Living room", kitchen: "Kitchen", bedroom: "Bedroom", building_exterior: "Building exterior", house_exterior: "House / villa exterior", street: "Street", outdoor: "Outdoor / park", store: "Store / showroom", hospital: "Hospital / clinic" };
 
 /* --------------------------------- schemas --------------------------------- */
 
@@ -106,6 +114,8 @@ export const guideCharacterSchema = z.object({
   toY: z.coerce.number().min(0.4).max(0.95).nullable().catch(null).default(null),
   /** Index into the shared skin / outfit palette so the same actor looks the same in every scene. */
   look: z.coerce.number().int().min(0).max(7).catch(0).default(0),
+  /** What the person wears (doctor's coat, scrubs...), so roles are readable in the drawing. */
+  outfit: en(CHAR_OUTFITS, "casual"),
 });
 export type GuideCharacter = z.infer<typeof guideCharacterSchema>;
 
@@ -118,6 +128,15 @@ export const guidePropSchema = z.object({
   size: num(0.5, 2.5, 1),
 });
 export type GuideProp = z.infer<typeof guidePropSchema>;
+
+export const guideLightSchema = z.object({
+  type: en(LIGHT_TYPES, "key"),
+  /** Stage position: x 0 (left) .. 1 (right); y 0.1 (back wall) .. 1.6 (well in front of the stage, beside the camera). */
+  x: num(-0.4, 1.4, 0.5),
+  y: num(0.1, 1.6, 1),
+  note: str(80, ""),
+});
+export type GuideLight = z.infer<typeof guideLightSchema>;
 
 export const guideOverlaySchema = z.object({
   text: str(120, ""),
@@ -156,10 +175,15 @@ export const guideSceneSchema = z.object({
       focusY: z.coerce.number().min(0).max(1).nullable().catch(null).default(null),
       lens: str(40, ""),
       notes: str(500, ""),
+      /** Camera-to-subject distance and lens height in metres; null = worked out from the shot size and angle. */
+      distanceM: z.coerce.number().min(0.2).max(30).nullable().catch(null).default(null),
+      heightM: z.coerce.number().min(0.1).max(10).nullable().catch(null).default(null),
     })
-    .catch({ shot: "medium", angle: "eye_level", move: "static", position: "front", focusX: null, focusY: null, lens: "", notes: "" }),
+    .catch({ shot: "medium", angle: "eye_level", move: "static", position: "front", focusX: null, focusY: null, lens: "", notes: "", distanceM: null, heightM: null }),
   actorActions: str(800, ""),
   lighting: str(500, ""),
+  /** Lighting gear placed on the stage; empty = a standard setup is worked out for the scene. */
+  lights: z.array(guideLightSchema).catch([]).transform((a) => a.slice(0, 6)),
   overlays: z.array(guideOverlaySchema).catch([]).transform((a) => a.slice(0, 6)),
   transition: z
     .object({ type: en(TRANSITIONS, "cut"), durationSec: num(0, 2, 0.5) })
@@ -354,37 +378,6 @@ export function estimateVoiceCost(chars: number): CostEstimate {
   return { usd, label: usd < 0.005 ? "Under half a cent" : `About $${usd.toFixed(2)}` };
 }
 
-/* ----------------------- the built-in (no AI) analysis ---------------------- */
-
-const KEYWORDS: { type: LocationType; words: RegExp; label: string }[] = [
-  { type: "building_exterior", words: /\b(tower|apartment|high-?rise|skyscraper|project|launch|flats?|building|complex|township|gated)\b/i, label: "Outside the building / project" },
-  { type: "house_exterior", words: /\b(villa|bungalow|independent house|farmhouse|plot|garden|compound|gate)\b/i, label: "Outside the villa / house" },
-  { type: "living_room", words: /\b(living room|hall|sofa|interior|spacious|home tour|bhk|bedroom|master)\b/i, label: "Inside the home (living room)" },
-  { type: "kitchen", words: /\b(kitchen|modular|cooking|dining)\b/i, label: "Kitchen" },
-  { type: "bedroom", words: /\b(bedroom|master suite|sleep)\b/i, label: "Bedroom" },
-  { type: "office", words: /\b(office|desk|laptop|team|work|meeting|client|consult|agent|call us|brochure)\b/i, label: "Sales office / desk" },
-  { type: "store", words: /\b(store|shop|showroom|sale|offer|discount|product|collection|order|buy)\b/i, label: "Store / showroom" },
-  { type: "street", words: /\b(road|street|city|metro|highway|location|nearby|connectivity|junction|airport)\b/i, label: "Street / neighbourhood" },
-  { type: "outdoor", words: /\b(park|playground|clubhouse|pool|swimming|greenery|lawn|jogging|amenit)/i, label: "Outdoor amenities / park" },
-];
-
-const PROP_WORDS: { icon: PropIcon; words: RegExp; label: string }[] = [
-  { icon: "key", words: /\b(keys?|handover|possession)\b/i, label: "House keys" },
-  { icon: "money", words: /\b(price|lakh|crore|rs\.?|₹|\$|emi|loan|discount|offer|rate|payment|investment)\b/i, label: "Price / money graphic" },
-  { icon: "phone", words: /\b(call|whatsapp|contact|phone|dm|message|book|visit|enquire)\b/i, label: "Phone" },
-  { icon: "pin", words: /\b(location|address|nearby|road|junction|near|km|minutes? from)\b/i, label: "Map pin" },
-  { icon: "document", words: /\b(rera|document|approved|legal|registration|brochure|paperwork)\b/i, label: "Documents / brochure" },
-  { icon: "car", words: /\b(parking|drive|car|commute)\b/i, label: "Car" },
-  { icon: "tree", words: /\b(garden|green|park|trees?|nature)\b/i, label: "Trees / greenery" },
-  { icon: "couch", words: /\b(sofa|living|interior|furnished)\b/i, label: "Sofa" },
-  { icon: "chart", words: /\b(growth|roi|returns?|appreciation|%|percent)\b/i, label: "Growth chart" },
-  { icon: "heart", words: /\b(love|dream|family|happy|loved)\b/i, label: "Heart icon" },
-  { icon: "star", words: /\b(best|premium|luxury|award|top|rated|stars?)\b/i, label: "Star badge" },
-  { icon: "clock", words: /\b(limited|hurry|today|only|last|deadline|days?|hours?)\b/i, label: "Clock / urgency" },
-  { icon: "check", words: /\b(guarantee|certified|verified|assured|trusted)\b/i, label: "Tick mark" },
-  { icon: "laptop", words: /\b(online|website|app|digital|virtual)\b/i, label: "Laptop" },
-];
-
 /** Splits a script into the lines that will each carry one beat. */
 export function splitBeats(script: string): string[] {
   const cleaned = script
@@ -411,100 +404,3 @@ export function splitBeats(script: string): string[] {
   return beats;
 }
 
-const CTA_RE = /\b(call|whatsapp|contact|book|visit|dm|enquire|inquire|register|sign up|subscribe|follow|link in bio|order now|shop now|click|download|today|don'?t miss)\b/i;
-const QUESTION_RE = /\?\s*$/;
-
-/**
- * Rule-based analysis that needs no AI model: sentence beats become scenes,
- * keywords pick the location, props and overlays, and the shot list follows a
- * standard hook, build, call-to-action rhythm. Used when no AI key is set, when
- * the user asks for the free mode, and as the fallback if a model's answer is unusable.
- */
-export function basicAnalysis(input: { script: string; durationSec: number | null; aspect: GuideAspect; language: string; title?: string }): Guide {
-  let beats = splitBeats(input.script);
-  if (!beats.length) beats = [input.script.trim().slice(0, 300) || "Scene"];
-  // Keep scenes between 3 and 12 seconds: merge from the end if there are too many.
-  const target = input.durationSec;
-  const maxScenes = target ? Math.max(2, Math.min(24, Math.round(target / 3.2))) : 24;
-  while (beats.length > maxScenes) {
-    let best = 0;
-    let bestLen = Infinity;
-    for (let i = 0; i < beats.length - 1; i++) {
-      const l = wordCount(beats[i]!) + wordCount(beats[i + 1]!);
-      if (l < bestLen) {
-        bestLen = l;
-        best = i;
-      }
-    }
-    beats.splice(best, 2, `${beats[best]} ${beats[best + 1]}`);
-  }
-
-  const n = beats.length;
-  const shots: ShotType[] = ["medium_close", "wide", "medium", "close_up", "full", "medium", "over_shoulder", "insert"];
-  const moves: CameraMove[] = ["push_in", "pan_right", "static", "push_in", "track_left", "pull_out", "static", "pan_left"];
-  const positions: CameraPosition[] = ["front", "front_left", "front_right", "front", "side_left", "front_right", "behind", "front_left"];
-  const trans: TransitionType[] = ["cut", "fade", "slide_left", "cut", "dissolve", "wipe_right", "zoom", "fade"];
-  let prevLoc: LocationType = "studio";
-  const scenes: GuideScene[] = beats.map((text, i) => {
-    const isFirst = i === 0;
-    const isLast = i === n - 1;
-    const isCta = isLast && (CTA_RE.test(text) || n > 1) ? true : false;
-    const hit = KEYWORDS.find((k) => k.words.test(text));
-    const locationType: LocationType = isCta ? "office" : hit?.type ?? (isFirst ? "studio" : prevLoc);
-    const locLabel = isCta ? "Sales desk or clean branded backdrop" : hit?.label ?? (isFirst ? "Clean, well-lit backdrop" : "Same location as the previous scene");
-    prevLoc = locationType;
-    const props = PROP_WORDS.filter((p) => p.words.test(text)).slice(0, 3);
-    const k = isFirst ? 0 : isCta ? 3 : (i % (shots.length - 1)) + 1;
-    const dur = Math.max(isFirst ? 3 : 3.5, Math.min(14, speechSeconds(text) + 0.8));
-    const talking = !isFirst || !QUESTION_RE.test(text) || true;
-    const m: GuideScene = guideSceneSchema.parse({
-      id: newSceneId(),
-      title: isFirst ? "Opening hook" : isCta ? "Call to action" : `Scene ${i + 1}`,
-      role: isFirst ? "hook" : isCta ? "cta" : "scene",
-      durationSec: dur,
-      dialogue: text,
-      voice: isFirst || isCta ? "on_camera" : "voiceover",
-      visuals: isFirst ? "Presenter facing the camera, strong first frame, headline text on screen." : props.length ? `Show: ${props.map((p) => p.label.toLowerCase()).join(", ")}.` : "Presenter or product shown clearly while the line is spoken.",
-      location: locLabel,
-      locationType,
-      timeOfDay: locationType.endsWith("exterior") || locationType === "street" || locationType === "outdoor" ? "day" : "indoor",
-      props: props.map((p) => p.label),
-      characters: [
-        {
-          id: "c1",
-          name: "Presenter",
-          role: "Host / agent",
-          x: locationType === "street" || locationType === "outdoor" ? 0.3 : 0.5,
-          y: 0.78,
-          facing: "camera",
-          action: isFirst ? "wave" : isCta ? "point" : talking ? (i % 3 === 0 ? "present" : "talk") : "stand",
-          toX: !isFirst && !isCta && (locationType === "street" || locationType === "outdoor" || locationType.endsWith("exterior")) ? 0.62 : null,
-          toY: null,
-          look: 0,
-        },
-      ],
-      propIcons: props.map((p, j) => ({ icon: p.icon, label: p.label, x: 0.72 + (j % 2) * 0.12, y: 0.62 + (j > 1 ? 0.12 : 0), size: 1 })),
-      camera: { shot: shots[k]!, angle: i % 5 === 3 ? "low" : "eye_level", move: isFirst ? "push_in" : moves[k]!, position: positions[k]!, focusX: null, focusY: null, lens: shots[k] === "wide" ? "24mm" : shots[k] === "close_up" || shots[k] === "medium_close" ? "50mm" : "35mm", notes: "" },
-      actorActions: isFirst ? "Look straight into the lens, smile, one clear wave or gesture on the first word." : isCta ? "Hold eye contact, point towards the on-screen contact details, finish with a smile." : "Speak naturally to camera, use one hand gesture per sentence.",
-      lighting: locationType.endsWith("exterior") || locationType === "street" || locationType === "outdoor" ? "Natural daylight; shoot in the first or last hour of daylight, keep the sun behind the camera." : "Soft key light at 45 degrees on the face, fill from the opposite side, no mixed colour temperatures.",
-      overlays: [
-        ...(isFirst ? [{ text: text.length > 60 ? text.slice(0, 57).replace(/\s+\S*$/, "") + "..." : text, style: "title" as const, position: "top" as const, at: 0.3, dur: Math.min(3, dur - 0.5) }] : []),
-        ...(/(₹|rs\.?|\$|lakh|crore)\s*[\d.,]+|[\d.,]+\s*(lakh|crore|cr|l)\b/i.test(text) ? [{ text: (text.match(/(₹|rs\.?|\$)\s*[\d.,]+\s*(lakh|crore|cr|l)?|[\d.,]+\s*(lakh|crore|cr)\b/i)?.[0] ?? "").trim(), style: "price" as const, position: "center" as const, at: 0.8, dur: Math.max(1.5, dur - 1.5) }] : []),
-        ...(isCta ? [{ text: "Call / WhatsApp now", style: "cta" as const, position: "bottom" as const, at: 0.6, dur: Math.max(1.5, dur - 1) }] : []),
-      ].filter((o) => o.text),
-      transition: { type: isLast ? "cut" : trans[k]!, durationSec: 0.5 },
-      editing: isFirst ? "Cut tight on the first breath; add a quick zoom punch on the hook word." : isCta ? "Hold the final frame 1 second after the last word; end card with logo and contact." : "Cut on the sentence end; keep it under the scene length; add subtitles in brand font.",
-      sound: isFirst ? "Upbeat music starts at full level, ducks under speech." : "Music bed under speech at about -18 dB.",
-    });
-    return m;
-  });
-  const g = guideSchema.parse({
-    title: input.title || scenes[0]!.dialogue.slice(0, 60),
-    aspect: input.aspect,
-    language: input.language,
-    summary: `${n} scene${n === 1 ? "" : "s"} planned from the script by the built-in rules.`,
-    source: { mode: "basic", provider: "Built-in rules" },
-    scenes,
-  });
-  return normalizeGuide(g, { targetSec: input.durationSec });
-}

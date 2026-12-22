@@ -13,7 +13,7 @@ import { toast } from "@/components/ui/toaster";
 import { estimateAnalysis } from "@/lib/guide-hooks";
 import { fileToReference } from "@/lib/guide-media";
 import { cn } from "@/lib/utils";
-import { SAMPLE_SCRIPTS } from "./samples";
+import { SAMPLE_SCRIPTS, sampleMatching, sampleText } from "./samples";
 
 export interface InputValues {
   script: string;
@@ -42,6 +42,12 @@ export function InputPanel({ value, onChange, config, busy, stage, onGenerate, e
     return () => clearTimeout(t);
   }, [value.script.length, value.basic]);
 
+  // A sample that is still untouched follows the language (Telugu or English); text the user wrote or edited is never replaced.
+  function changeLanguage(language: string) {
+    const sample = sampleMatching(value.script);
+    set(sample ? { language, script: sampleText(sample, language) } : { language });
+  }
+
   async function pick(file: File | undefined) {
     if (!file) return;
     try {
@@ -59,8 +65,8 @@ export function InputPanel({ value, onChange, config, busy, stage, onGenerate, e
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <label htmlFor="guide-script" className="text-sm font-semibold">Video script</label>
             <span className="text-xs text-muted-foreground">{words} words{words ? `, about ${Math.round(speechSeconds(value.script))} s spoken` : ""}</span>
-            <div className="ml-auto flex gap-1.5">
-              {SAMPLE_SCRIPTS.map((s) => <Button key={s.label} type="button" size="sm" variant="ghost" onClick={() => set({ script: s.script })}>{s.label}</Button>)}
+            <div className="ml-auto flex flex-wrap justify-end gap-1.5">
+              {SAMPLE_SCRIPTS.map((s) => <Button key={s.label} type="button" size="sm" variant="ghost" onClick={() => set({ script: sampleText(s, value.language) })}>{s.label}</Button>)}
             </div>
           </div>
           <Textarea id="guide-script" rows={12} maxLength={12000} value={value.script} onChange={(e) => set({ script: e.target.value })} placeholder="Paste your video script here: voiceover, dialogue, scene notes. The script alone is enough." />
@@ -79,7 +85,7 @@ export function InputPanel({ value, onChange, config, busy, stage, onGenerate, e
           </div>
           <div className="space-y-1.5">
             <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Language</div>
-            <Select value={value.language} onChange={(e) => set({ language: e.target.value })} aria-label="Language">
+            <Select value={value.language} onChange={(e) => changeLanguage(e.target.value)} aria-label="Language">
               {GUIDE_LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
             </Select>
             <p className="text-[11px] text-muted-foreground">Instructions, subtitles and voiceover are written in this language (dialogue is translated if needed).</p>
@@ -126,7 +132,7 @@ export function InputPanel({ value, onChange, config, busy, stage, onGenerate, e
 
         {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">{error}</div>}
         <Button size="lg" className="w-full" onClick={onGenerate} disabled={busy || value.script.trim().length < 20}>
-          {busy ? <><Loader2 className="animate-spin" /> {stage}</> : <><Sparkles /> Generate Visual Shooting Guide</>}
+          {busy ? <><Loader2 className="animate-spin" /> {stage}</> : <><Sparkles /> Direct my shoot</>}
         </Button>
       </Card>
     </div>

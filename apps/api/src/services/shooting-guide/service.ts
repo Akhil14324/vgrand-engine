@@ -6,8 +6,7 @@ import { fileURLToPath } from "node:url";
 import PDFDocument from "pdfkit";
 import { prisma } from "@catgpt/db";
 import {
-  ACTION_LABEL, ANGLE_LABEL, LOCATION_LABEL, MOVE_LABEL, POSITION_LABEL, SHOT_LABEL, TRANSITION_LABEL,
-  estimateVoiceCost, formatClock, guideLanguageLabel, guideSchema, guideTimeline, guideTotalSec,
+  LIGHT_HINT, LIGHT_SIDE_LABEL, describeSetup, estimateVoiceCost, formatClock, guideLang, guideLanguageLabel, guideSchema, guideTimeline, guideTotalSec, labelsFor,
   type Guide, type GuideDetailDto, type GuideSummaryDto, type PublicGuideDto,
 } from "@catgpt/types";
 import { badRequest, notFound } from "../../lib/errors.js";
@@ -120,16 +119,34 @@ export async function transcodeToMp4(input: Buffer, ext: "webm" | "mp4"): Promis
 /* ---------------------------------- PDF ---------------------------------- */
 
 const FONT = fileURLToPath(new URL("../../../assets/fonts/NotoSans-Regular.ttf", import.meta.url));
+const FONT_TE = fileURLToPath(new URL("../../../assets/fonts/NotoSansTelugu-Regular.woff", import.meta.url));
+const FONT_TE_BOLD = fileURLToPath(new URL("../../../assets/fonts/NotoSansTelugu-Bold.woff", import.meta.url));
 
-/** The bundled font covers Latin only; anything else would print as boxes, so say so. */
-const printable = (code: number) => code === 10 || (code >= 32 && code <= 0x24f) || (code >= 0x2010 && code <= 0x2022) || code === 0x2026 || code === 0x20ac;
+const isTelugu = (code: number) => (code >= 0x0c00 && code <= 0x0c7f) || code === 0x200c || code === 0x200d;
+/** Latin text, punctuation and Telugu are printable; other alphabets would print as boxes. */
+const printable = (code: number) => code === 10 || (code >= 32 && code <= 0x24f) || (code >= 0x2010 && code <= 0x2022) || code === 0x2026 || code === 0x20ac || code === 0x25cf || isTelugu(code);
 export function pdfSafe(s: string): string {
   let out = "";
   for (const ch of s.replace(/\u20b9/g, "Rs ").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')) out += printable(ch.codePointAt(0)!) ? ch : "?";
   return out;
 }
-const latinish = (code: number) => code <= 0x24f || (code >= 0x2000 && code <= 0x206f) || (code >= 0x20a0 && code <= 0x20cf);
-export const hasNonLatin = (g: Guide) => g.scenes.some((s) => [...`${s.dialogue}${s.title}${s.visuals}${s.actorActions}`].some((ch) => !latinish(ch.codePointAt(0)!)));
+const latinish = (code: number) => code <= 0x24f || (code >= 0x2000 && code <= 0x206f) || (code >= 0x20a0 && code <= 0x20cf) || isTelugu(code);
+/** True when the guide uses an alphabet the bundled PDF fonts cannot print (anything but Latin and Telugu). */
+export const hasNonLatin = (g: Guide) => g.scenes.some((s) => [...`${s.dialogue}${s.title}${s.visuals}${s.actorActions}${s.location}${s.lighting}`].some((ch) => !latinish(ch.codePointAt(0)!)));
+
+/** Splits text into runs that use the Latin font and runs that use the Telugu font. */
+export function fontRuns(text: string): { te: boolean; text: string }[] {
+  const runs: { te: boolean; text: string }[] = [];
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    // spaces and punctuation stay with the run before them so words are not split
+    const te = isTelugu(code) ? true : /[\s.,;:!?()"'\-/%]/.test(ch) && runs.length ? runs[runs.length - 1]!.te : false;
+    const last = runs[runs.length - 1];
+    if (last && last.te === te) last.text += ch;
+    else runs.push({ te, text: ch });
+  }
+  return runs;
+}
 
 function dataUrlBuffer(u: string): Buffer | null {
   const m = /^data:image\/(png|jpe?g);base64,(.+)$/.exec(u);
@@ -144,60 +161,83 @@ export function buildPdf(guide: Guide, frames: string[]): Promise<Buffer> {
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
     doc.registerFont("Body", FONT);
+    doc.registerFont("Telugu", FONT_TE);
+    doc.registerFont("TeluguBold", FONT_TE_BOLD);
+    // fontkit throws on some Telugu conjuncts (e.g. ఆసుపత్రి) in the "abvm" mark-positioning lookup; layout without it
+    for (const name of ["Telugu", "TeluguBold"]) {
+      const f = (doc.font(name) as unknown as { _font: { font: { layout: (t: string, feat?: unknown) => unknown } } })._font.font;
+      const layout = f.layout.bind(f);
+      f.layout = (t, feat) => layout(t, Array.isArray(feat) || feat === undefined ? { abvm: false } : { abvm: false, ...(feat as object) });
+    }
+    doc.font("Body");
     const W = doc.page.width - 80;
-    const t = (s: string) => pdfSafe(s);
-    const label = (k: string, v: string) => {
+    const lang = guideLang(guide);
+    const L = labelsFor(lang);
+    /** Writes text that may mix Latin and Telugu, switching font per run. */
+    const put = (text: string, size: number, color: string, opts: { width?: number; x?: number; y?: number; bold?: boolean } = {}) => {
+      const runs = fontRuns(pdfSafe(text));
+      const width = opts.width ?? W;
+      doc.fontSize(size).fillColor(color);
+      runs.forEach((r, i) => {
+        doc.font(r.te ? (opts.bold ? "TeluguBold" : "Telugu") : "Body");
+        const o: PDFKit.Mixins.TextOptions = { width, continued: i < runs.length - 1 };
+        if (i === 0 && opts.x !== undefined) doc.text(r.text, opts.x, opts.y ?? doc.y, o);
+        else doc.text(r.text, o);
+      });
+      if (!runs.length) doc.text("", { width });
+    };
+    const label = (k: string, v: string, width = W, x = 40) => {
       if (!v.trim()) return;
-      doc.font("Body").fontSize(8).fillColor("#6b7280").text(k.toUpperCase(), { continued: false });
-      doc.fontSize(10).fillColor("#111827").text(t(v), { width: W }).moveDown(0.35);
+      put(k.toUpperCase(), 8, "#6b7280", { width, x, y: doc.y });
+      put(v, 10, "#111827", { width, x, y: doc.y });
+      doc.moveDown(0.35);
     };
     const slots = guideTimeline(guide);
-    doc.font("Body").fontSize(22).fillColor("#111827").text(t(guide.title), { width: W });
-    doc.fontSize(10).fillColor("#6b7280").text(`Shooting guide  |  ${guide.scenes.length} scenes  |  ${formatClock(guideTotalSec(guide))}  |  ${guide.aspect}  |  ${guideLanguageLabel(guide.language)}`).moveDown(0.6);
-    if (guide.summary) doc.fontSize(11).fillColor("#111827").text(t(guide.summary), { width: W }).moveDown(0.6);
-    doc.fontSize(12).fillColor("#111827").text("Shot list").moveDown(0.3);
+    put(guide.title, 22, "#111827", { x: 40, y: 40, bold: true });
+    put(`${L.ui.shootingGuide}  |  ${guide.scenes.length} ${L.ui.scenes}  |  ${formatClock(guideTotalSec(guide))}  |  ${guide.aspect}  |  ${guideLanguageLabel(guide.language)}`, 10, "#6b7280", { x: 40, y: doc.y });
+    doc.moveDown(0.6);
+    if (guide.summary) {
+      put(guide.summary, 11, "#111827", { x: 40, y: doc.y });
+      doc.moveDown(0.6);
+    }
+    put(L.ui.shotList, 12, "#111827", { x: 40, y: doc.y, bold: true });
+    doc.moveDown(0.3);
     guide.scenes.forEach((s, i) => {
-      doc.fontSize(9).fillColor("#111827").text(t(`${i + 1}. ${formatClock(slots[i]!.start)}-${formatClock(slots[i]!.end)}  ${s.title}  |  ${SHOT_LABEL[s.camera.shot]}, ${MOVE_LABEL[s.camera.move]}  |  ${s.location || LOCATION_LABEL[s.locationType]}`), { width: W });
+      put(`${i + 1}. ${formatClock(slots[i]!.start)}-${formatClock(slots[i]!.end)}  ${s.title}  |  ${L.shot[s.camera.shot]}, ${L.move[s.camera.move]}  |  ${s.location || L.location[s.locationType]}`, 9, "#111827", { x: 40, y: doc.y });
     });
+    const side = LIGHT_SIDE_LABEL[lang];
     guide.scenes.forEach((s, i) => {
       doc.addPage();
-      doc.font("Body").fontSize(16).fillColor("#111827").text(t(`Scene ${i + 1}: ${s.title}`), { width: W });
-      doc.fontSize(10).fillColor("#6b7280").text(`${formatClock(slots[i]!.start)} - ${formatClock(slots[i]!.end)}  (${s.durationSec.toFixed(1)} s)  |  ${s.role === "hook" ? "Opening hook" : s.role === "cta" ? "Call to action" : "Scene"}`).moveDown(0.5);
+      const setup = describeSetup(s, L, side, LIGHT_HINT[lang]);
+      put(`${L.ui.scene} ${i + 1}: ${s.title}`, 16, "#111827", { x: 40, y: 40, bold: true });
+      put(`${formatClock(slots[i]!.start)} - ${formatClock(slots[i]!.end)}  (${s.durationSec.toFixed(1)} s)  |  ${s.role === "hook" ? L.ui.hook : s.role === "cta" ? L.ui.cta : L.ui.scene}`, 10, "#6b7280", { x: 40, y: doc.y });
+      doc.moveDown(0.4);
       const img = frames[i] ? dataUrlBuffer(frames[i]!) : null;
-      const top = doc.y;
-      let textW = W;
-      const textX = 40;
       if (img) {
-        const maxW = 190;
-        const maxH = 250;
         try {
-          doc.image(img, 40 + W - maxW, top, { fit: [maxW, maxH], align: "right" });
-          textW = W - maxW - 14;
+          const top = doc.y;
+          const box = { w: W, h: 330 };
+          doc.image(img, 40, top, { fit: [box.w, box.h], align: "center" });
+          doc.y = top + box.h + 8;
         } catch {
           /* unreadable frame: text only */
         }
       }
-      doc.x = textX;
-      doc.y = top;
-      const label2 = (k: string, v: string) => {
-        if (!v.trim()) return;
-        doc.font("Body").fontSize(8).fillColor("#6b7280").text(k.toUpperCase(), textX, doc.y, { width: textW });
-        doc.fontSize(10).fillColor("#111827").text(t(v), textX, doc.y, { width: textW }).moveDown(0.3);
-      };
-      label2(s.voice === "on_camera" ? "Dialogue (on camera)" : s.voice === "voiceover" ? "Voiceover" : "Spoken", s.dialogue);
-      label2("Visuals", s.visuals);
-      label2("Camera", `${SHOT_LABEL[s.camera.shot]}, ${ANGLE_LABEL[s.camera.angle]}, ${MOVE_LABEL[s.camera.move]}, from ${POSITION_LABEL[s.camera.position]}${s.camera.lens ? `, ${s.camera.lens}` : ""}${s.camera.notes ? `. ${s.camera.notes}` : ""}`);
-      label2("Actors", s.characters.map((c) => `${c.name}${c.role ? ` (${c.role})` : ""}: ${ACTION_LABEL[c.action]}`).join("; "));
-      if (img) doc.y = Math.max(doc.y, top + 260);
       doc.x = 40;
-      label("Actor actions", s.actorActions);
-      label("Location", `${s.location} (${LOCATION_LABEL[s.locationType]})`);
-      label("Lighting", s.lighting);
-      label("Props", s.props.join(", "));
-      label("Text on screen", s.overlays.map((o) => `"${o.text}" (${o.position}, from ${o.at.toFixed(1)}s)`).join("; "));
-      label("Editing", s.editing);
-      label("Sound", s.sound);
-      if (i < guide.scenes.length - 1) label("Transition to next scene", `${TRANSITION_LABEL[s.transition.type]}${s.transition.type === "cut" ? "" : ` (${s.transition.durationSec.toFixed(1)} s)`}`);
+      label(s.voice === "on_camera" ? L.ui.dialogueOnCamera : s.voice === "voiceover" ? L.ui.voiceover : L.ui.spoken, s.dialogue);
+      label(L.ui.camera, `${L.shot[s.camera.shot]}, ${L.angle[s.camera.angle]}, ${L.move[s.camera.move]}, ${L.position[s.camera.position]}, ${setup.lens}${s.camera.notes ? `. ${s.camera.notes}` : ""}`);
+      label(`${L.ui.distance} / ${L.ui.height}`, `${setup.distance} / ${setup.height}`);
+      label(L.ui.lights, setup.lights.join("; "));
+      label(L.ui.lighting, s.lighting);
+      label(L.ui.actors, s.characters.map((c) => `${c.name}${c.role ? ` (${c.role})` : ""}: ${L.action[c.action]}`).join("; "));
+      label(L.ui.actorActions, s.actorActions);
+      label(L.ui.location, `${s.location} (${L.location[s.locationType]})`);
+      label(L.ui.props, s.props.join(", "));
+      label(L.ui.visuals, s.visuals);
+      label(L.ui.textOnScreen, s.overlays.map((o) => `"${o.text}" (${o.position}, ${o.at.toFixed(1)}s)`).join("; "));
+      label(L.ui.editing, s.editing);
+      label(L.ui.sound, s.sound);
+      if (i < guide.scenes.length - 1) label(L.ui.transitionToNext, `${L.transition[s.transition.type]}${s.transition.type === "cut" ? "" : ` (${s.transition.durationSec.toFixed(1)} s)`}`);
     });
     doc.end();
   });

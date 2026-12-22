@@ -1,6 +1,6 @@
 import {
-  CAMERA_ANGLES, CAMERA_MOVES, CAMERA_POSITIONS, CHAR_ACTIONS, LOCATION_TYPES, OVERLAY_POSITIONS, OVERLAY_STYLES, PROP_ICONS, SCENE_ROLES, SHOT_TYPES, TIMES_OF_DAY, TRANSITIONS,
-  basicAnalysis, estimateAnalysisCost, guideLanguageLabel, guideSchema, guideSceneSchema, normalizeGuide,
+  CAMERA_ANGLES, CAMERA_MOVES, CAMERA_POSITIONS, CHAR_ACTIONS, CHAR_OUTFITS, LIGHT_TYPES, LOCATION_TYPES, OVERLAY_POSITIONS, OVERLAY_STYLES, PROP_ICONS, SCENE_ROLES, SHOT_TYPES, TIMES_OF_DAY, TRANSITIONS,
+  basicAnalysis, basicRegenerateScene, estimateAnalysisCost, guideLanguageLabel, guideSchema, guideSceneSchema, normalizeGuide,
   type AnalyzeScriptInput, type CostEstimate, type Guide, type GuideScene,
 } from "@catgpt/types";
 import { env } from "../../env.js";
@@ -37,7 +37,7 @@ const nullableN = { type: ["number", "null"] };
 const SCENE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "role", "durationSec", "dialogue", "voice", "visuals", "location", "locationType", "timeOfDay", "props", "characters", "propIcons", "camera", "actorActions", "lighting", "overlays", "transition", "editing", "sound"],
+  required: ["title", "role", "durationSec", "dialogue", "voice", "visuals", "location", "locationType", "timeOfDay", "props", "characters", "propIcons", "camera", "actorActions", "lighting", "lights", "overlays", "transition", "editing", "sound"],
   properties: {
     title: S,
     role: strEnum(SCENE_ROLES),
@@ -54,8 +54,8 @@ const SCENE_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "name", "role", "x", "y", "facing", "action", "toX", "toY", "look"],
-        properties: { id: S, name: S, role: S, x: N, y: N, facing: strEnum(["left", "right", "camera"]), action: strEnum(CHAR_ACTIONS), toX: nullableN, toY: nullableN, look: N },
+        required: ["id", "name", "role", "x", "y", "facing", "action", "toX", "toY", "look", "outfit"],
+        properties: { id: S, name: S, role: S, x: N, y: N, facing: strEnum(["left", "right", "camera"]), action: strEnum(CHAR_ACTIONS), toX: nullableN, toY: nullableN, look: N, outfit: strEnum(CHAR_OUTFITS) },
       },
     },
     propIcons: {
@@ -65,11 +65,15 @@ const SCENE_SCHEMA = {
     camera: {
       type: "object",
       additionalProperties: false,
-      required: ["shot", "angle", "move", "position", "focusX", "focusY", "lens", "notes"],
-      properties: { shot: strEnum(SHOT_TYPES), angle: strEnum(CAMERA_ANGLES), move: strEnum(CAMERA_MOVES), position: strEnum(CAMERA_POSITIONS), focusX: nullableN, focusY: nullableN, lens: S, notes: S },
+      required: ["shot", "angle", "move", "position", "focusX", "focusY", "lens", "notes", "distanceM", "heightM"],
+      properties: { shot: strEnum(SHOT_TYPES), angle: strEnum(CAMERA_ANGLES), move: strEnum(CAMERA_MOVES), position: strEnum(CAMERA_POSITIONS), focusX: nullableN, focusY: nullableN, lens: S, notes: S, distanceM: nullableN, heightM: nullableN },
     },
     actorActions: S,
     lighting: S,
+    lights: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["type", "x", "y", "note"], properties: { type: strEnum(LIGHT_TYPES), x: N, y: N, note: S } },
+    },
     overlays: {
       type: "array",
       items: { type: "object", additionalProperties: false, required: ["text", "style", "position", "at", "dur"], properties: { text: S, style: strEnum(OVERLAY_STYLES), position: strEnum(OVERLAY_POSITIONS), at: N, dur: N } },
@@ -87,7 +91,8 @@ const GUIDE_JSON_SCHEMA = {
   properties: { title: S, summary: S, scenes: { type: "array", items: SCENE_SCHEMA } },
 };
 
-const STAGE_RULES = `STAGE COORDINATES: x runs 0 (left) to 1 (right); y runs 0.4 (far from camera) to 0.95 (close to camera). Typical actor y is 0.7 to 0.85. Never put two actors at the same x. Props use the same grid, usually y 0.55 to 0.8; keep them away from actors' x. "toX/toY" is where an actor walks to during the scene (null = stays). "look" is 0..7 and must stay the same for the same person in every scene. Use at most 3 actors and 4 prop icons per scene. A prop icon must be one of the allowed icons; use the closest one.`;
+const STAGE_RULES0 = `STAGE COORDINATES: x runs 0 (left) to 1 (right); y runs 0.4 (far from camera) to 0.95 (close to camera). Typical actor y is 0.7 to 0.85. Never put two actors at the same x. Props use the same grid, usually y 0.55 to 0.8; keep them away from actors' x. "toX/toY" is where an actor walks to during the scene (null = stays). "look" is 0..7 and must stay the same for the same person in every scene. Use at most 3 actors and 4 prop icons per scene. A prop icon must be one of the allowed icons; use the closest one.`;
+const STAGE_RULES = `LIGHTS: "lights" places the lighting gear on the same stage grid but may go outside it: x -0.3..1.3, y 0.1..1.6 (y above 1 is in front of the stage, next to the camera). Use a three-point set-up indoors (key about 45 degrees to one side of the camera and a little higher than the actor, fill on the other side, back light behind the actor); outdoors use "sun" and "reflector" (set the sun where it really is relative to the actor), at night use "practical". "distanceM" is camera-to-subject distance in metres and "heightM" the lens height in metres (eye level 1.5 m); use null for both to let the app work them out from the shot size and angle. "outfit" is casual, doctor, nurse, suit or patient: dress the people by their role (use locationType "hospital" for clinics and hospitals).\n${STAGE_RULES0}`;
 
 function systemPrompt(lang: string, aspect: string): string {
   return `You are a film director and production planner. You turn a marketing or real-estate video script into a precise scene-by-scene SHOOTING PLAN that a videographer, an actor and an editor can follow without asking questions. A browser will draw your plan as a simple 2D animated reference video (stick-figure style people, simple buildings and props, camera arrows).
@@ -152,7 +157,7 @@ export async function analyzeScript(input: AnalyzeScriptInput): Promise<Analysis
 export async function regenerateScene(guide: Guide, index: number, instruction: string): Promise<GuideScene> {
   const scene = guide.scenes[index];
   if (!scene) throw new Error("No such scene");
-  if (!scriptProvider()) throw new NoAiError();
+  if (!scriptProvider()) return basicRegenerateScene(guide, index, instruction);
   const around = guide.scenes.map((s, i) => `${i + 1}. [${s.role}] ${s.title}: "${s.dialogue.slice(0, 140)}" (${s.locationType}, ${s.camera.shot}/${s.camera.move})`).join("\n");
   const system = `${systemPrompt(langName(guide.language), guide.aspect)}\n\nYou are redoing ONE scene of an existing plan. Reply with a JSON object holding a single key "scenes" with exactly one scene. Keep the scene's role, dialogue and duration unless the instruction asks otherwise. Keep actor names and "look" values consistent with the other scenes. Pick a different shot, camera movement, composition and props than before unless told to keep them.`;
   const user = `FULL PLAN (for context):\n${around}\n\nSCENE ${index + 1} AS IT IS NOW:\n${JSON.stringify({ ...scene, refImage: null, audioUrl: null })}\n\nINSTRUCTION: ${instruction.trim() || "Make a fresh take on this scene with a different, better shooting approach."}`;

@@ -3,8 +3,8 @@
 import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, ImagePlus, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
 import {
-  ACTION_LABEL, ANGLE_LABEL, CAMERA_ANGLES, CAMERA_MOVES, CAMERA_POSITIONS, CHAR_ACTIONS, LOCATION_LABEL, LOCATION_TYPES, MOVE_LABEL, OVERLAY_POSITIONS, OVERLAY_STYLES, POSITION_LABEL, PROP_ICONS, SHOT_LABEL, SHOT_TYPES,
-  TIMES_OF_DAY, TRANSITIONS, TRANSITION_LABEL, guideCharacterSchema, guideSceneSchema, newSceneId, speechSeconds, type GuideScene,
+  ACTION_LABEL, ANGLE_LABEL, CAMERA_ANGLES, CAMERA_MOVES, CAMERA_POSITIONS, CHAR_ACTIONS, CHAR_OUTFITS, LIGHT_TYPES, LOCATION_LABEL, LOCATION_TYPES, MOVE_LABEL, OVERLAY_POSITIONS, OVERLAY_STYLES, POSITION_LABEL, PROP_ICONS, SHOT_LABEL, SHOT_TYPES,
+  TIMES_OF_DAY, TRANSITIONS, TRANSITION_LABEL, guideCharacterSchema, guideSceneSchema, labelsFor, newSceneId, speechSeconds, effectiveDistance, effectiveHeight, effectiveLights, type GuideScene,
 } from "@catgpt/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -74,10 +74,10 @@ export function SceneEditor(p: SceneEditorProps) {
       <div className="space-y-2 rounded-lg border p-3">
         <div className="text-xs font-semibold">Regenerate only this scene</div>
         <Input value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Optional: e.g. make it an aerial view of the building at sunset" maxLength={500} />
-        <Button size="sm" onClick={() => p.onRegenerate(instruction)} disabled={p.regenerating || !p.aiAvailable}>
-          {p.regenerating ? <Loader2 className="animate-spin" /> : <Sparkles />} Regenerate scene with AI
+        <Button size="sm" onClick={() => p.onRegenerate(instruction)} disabled={p.regenerating}>
+          {p.regenerating ? <Loader2 className="animate-spin" /> : <Sparkles />} {p.aiAvailable ? "Regenerate scene with AI" : "Regenerate scene (free rules)"}
         </Button>
-        {!p.aiAvailable && <p className="text-xs text-muted-foreground">Needs an AI model on the server. You can still edit every field by hand below.</p>}
+        {!p.aiAvailable && <p className="text-xs text-muted-foreground">No AI model on the server: this picks a different shot, camera position and movement by rules, and understands words like "close-up", "wide", "aerial", "night", "static" or "walk". You can also edit every field by hand below.</p>}
       </div>
 
       <Field label="Scene title"><Input value={s.title} maxLength={100} onChange={(e) => set({ title: e.target.value })} /></Field>
@@ -107,6 +107,10 @@ export function SceneEditor(p: SceneEditorProps) {
         <Field label="Movement"><Select value={s.camera.move} onChange={(e) => setCam({ move: e.target.value as GuideScene["camera"]["move"] })}>{CAMERA_MOVES.map((v) => <option key={v} value={v}>{MOVE_LABEL[v]}</option>)}</Select></Field>
         <Field label="Camera position"><Select value={s.camera.position} onChange={(e) => setCam({ position: e.target.value as GuideScene["camera"]["position"] })}>{CAMERA_POSITIONS.map((v) => <option key={v} value={v}>{POSITION_LABEL[v]}</option>)}</Select></Field>
       </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={`Distance to subject (m), auto ${effectiveDistance({ ...s, camera: { ...s.camera, distanceM: null } }).toFixed(1)}`}><Input type="number" min={0.2} max={30} step={0.1} value={s.camera.distanceM ?? ""} placeholder="Auto" onChange={(e) => setCam({ distanceM: e.target.value === "" ? null : Math.min(30, Math.max(0.2, Number(e.target.value) || 1)) })} /></Field>
+        <Field label={`Camera height (m), auto ${effectiveHeight({ ...s, camera: { ...s.camera, heightM: null } }).toFixed(1)}`}><Input type="number" min={0.1} max={10} step={0.1} value={s.camera.heightM ?? ""} placeholder="Auto" onChange={(e) => setCam({ heightM: e.target.value === "" ? null : Math.min(10, Math.max(0.1, Number(e.target.value) || 1.5)) })} /></Field>
+      </div>
       <Field label="Lens"><Input value={s.camera.lens} maxLength={40} placeholder="e.g. 35mm" onChange={(e) => setCam({ lens: e.target.value })} /></Field>
       <Field label="Camera notes"><Textarea rows={2} value={s.camera.notes} maxLength={500} onChange={(e) => setCam({ notes: e.target.value })} /></Field>
 
@@ -117,6 +121,30 @@ export function SceneEditor(p: SceneEditorProps) {
         <Field label="Time of day"><Select value={s.timeOfDay} onChange={(e) => set({ timeOfDay: e.target.value as GuideScene["timeOfDay"] })}>{TIMES_OF_DAY.map((v) => <option key={v} value={v}>{cap(v)}</option>)}</Select></Field>
       </div>
       <Field label="Lighting"><Textarea rows={2} value={s.lighting} maxLength={500} onChange={(e) => set({ lighting: e.target.value })} /></Field>
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Light placement in the director view {s.lights.length ? "" : "(automatic)"}</span>
+        <div className="flex gap-1">
+          {s.lights.length > 0 && <Button size="sm" variant="ghost" onClick={() => set({ lights: [] })}>Back to automatic</Button>}
+          <Button size="sm" variant="ghost" disabled={s.lights.length >= 6} onClick={() => set({ lights: [...(s.lights.length ? s.lights : effectiveLights(s)), { type: "fill" as const, x: 0.5, y: 1.1, note: "" }].slice(0, 6) })}><Plus /> Add light</Button>
+        </div>
+      </div>
+      {s.lights.map((l, i) => {
+        const upd = (patch: Partial<typeof l>) => set({ lights: s.lights.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+        return (
+          <div key={i} className="space-y-1.5 rounded-lg border p-2">
+            <div className="flex gap-2">
+              <Select value={l.type} aria-label="Light type" className="w-40" onChange={(e) => upd({ type: e.target.value as typeof l.type })}>{LIGHT_TYPES.map((v) => <option key={v} value={v}>{labelsFor("en").light[v]}</option>)}</Select>
+              <Input value={l.note} placeholder="Note" maxLength={80} onChange={(e) => upd({ note: e.target.value })} />
+              <Button size="icon" variant="ghost" aria-label="Remove light" onClick={() => set({ lights: s.lights.filter((_, j) => j !== i) })}><X /></Button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-[11px] text-muted-foreground">
+              <label>Left to right<Slider label="Light x" min={-0.3} max={1.3} value={l.x} onChange={(n) => upd({ x: n })} /></label>
+              <label>Behind to in front<Slider label="Light y" min={0.1} max={1.6} value={l.y} onChange={(n) => upd({ y: n })} /></label>
+            </div>
+          </div>
+        );
+      })}
+      {s.lights.length === 0 && <p className="text-xs text-muted-foreground">Lights are placed automatically around the camera (three-point indoors, sun and reflector outdoors). Add a light to place them by hand.</p>}
       <Field label="Visuals required"><Textarea rows={2} value={s.visuals} maxLength={800} onChange={(e) => set({ visuals: e.target.value })} /></Field>
 
       <h4 className="flex items-center pt-1 text-xs font-semibold uppercase tracking-wide">Actors
@@ -133,6 +161,7 @@ export function SceneEditor(p: SceneEditorProps) {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <Select value={c.action} aria-label="Action" onChange={(e) => upd({ action: e.target.value as typeof c.action })}>{CHAR_ACTIONS.map((v) => <option key={v} value={v}>{ACTION_LABEL[v]}</option>)}</Select>
+              <Select value={c.outfit} aria-label="Outfit" onChange={(e) => upd({ outfit: e.target.value as typeof c.outfit })}>{CHAR_OUTFITS.map((v) => <option key={v} value={v}>{cap(v)}</option>)}</Select>
               <Select value={c.facing} aria-label="Facing" onChange={(e) => upd({ facing: e.target.value as typeof c.facing })}><option value="camera">Faces camera</option><option value="left">Faces left</option><option value="right">Faces right</option></Select>
             </div>
             <div className="grid grid-cols-2 gap-3 text-[11px] text-muted-foreground">

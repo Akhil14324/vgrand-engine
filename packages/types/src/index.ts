@@ -1165,3 +1165,6 @@ export * from "./crm-automation";
 export * from "./crm-analytics";
 export * from "./creator-strip";
 export * from "./shooting-guide";
+export * from "./shooting-guide-i18n";
+export * from "./shooting-guide-setup";
+export * from "./shooting-guide-plan";
