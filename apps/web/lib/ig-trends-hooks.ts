@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { IgTrendAudioDto, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
+import type { IgTrendAudioDto, IgTrendScoring, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const qs = (workspaceId: string | null) => (workspaceId ? `?workspaceId=${workspaceId}` : "");
@@ -40,5 +40,15 @@ export function useInstagramTrendsHistory(workspaceId: string | null, days: numb
     enabled: readAt !== undefined,
     placeholderData: keepPreviousData,
     queryFn: () => apiFetch<IgTrendsHistoryDto>(`/instagram-trends/history?days=${days}${workspaceId ? `&workspaceId=${workspaceId}` : ""}`),
+  });
+}
+
+export function useSaveTrendScoring(workspaceId: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (scoring: IgTrendScoring) =>
+      apiFetch<IgTrendScoring>(`/instagram-trends/scoring${qs(workspaceId)}`, { method: "PUT", json: scoring }),
+    // Scores are worked out when read, so reading the history again applies the new settings.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["ig-trends", "history"] }),
   });
 }

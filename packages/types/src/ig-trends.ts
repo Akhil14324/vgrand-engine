@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /*
  * Instagram Trends: the saved account and its rivals, from Instagram's own APIs.
  * Nothing here is a global or regional trend. A value Instagram did not return is
@@ -143,6 +145,7 @@ export interface IgTrendReelHistory {
   gaining: boolean;
   vsTypical: number | null;
   unusual: boolean;
+  score: IgTrendScore;
 }
 
 export type IgTrendTopicKind = "hashtag" | "phrase" | "pattern" | "theme";
@@ -171,4 +174,44 @@ export interface IgTrendsHistoryDto {
   topics: IgTrendTopic[];
   /** Why topics could not be classified, when there is too little to compare. */
   topicsNote: string | null;
+  scoring: IgTrendScoring & { canEdit: boolean };
+}
+
+/* ----------------------------- opportunity score -------------------------- */
+
+export const IG_TRENDS_SCORE_PARTS = ["views", "engagement", "growth", "niche", "creative"] as const;
+export type IgTrendScorePartKey = (typeof IG_TRENDS_SCORE_PARTS)[number];
+export const IG_TRENDS_DEFAULT_WEIGHTS: Record<IgTrendScorePartKey, number> = { views: 25, engagement: 25, growth: 20, niche: 15, creative: 15 };
+export const IG_TRENDS_MAX_NICHES = 8;
+
+const weight = z.number().int().min(0).max(100);
+export const igTrendScoringSchema = z.object({
+  weights: z
+    .object({ views: weight, engagement: weight, growth: weight, niche: weight, creative: weight })
+    .refine((w) => w.views + w.engagement + w.growth + w.niche > 0, "Give at least one scored part a weight above 0."),
+  niches: z
+    .array(z.object({ name: z.string().trim().min(1).max(40), keywords: z.array(z.string().trim().min(2).max(40)).min(1).max(30) }))
+    .max(IG_TRENDS_MAX_NICHES),
+});
+export type IgTrendScoring = z.infer<typeof igTrendScoringSchema>;
+
+export interface IgTrendScorePart {
+  key: IgTrendScorePartKey;
+  weight: number;
+  /** 0-100; null = no data, so the part is left out of the score. */
+  points: number | null;
+  detail: string;
+}
+
+export interface IgTrendScore {
+  /** null = not enough evidence; `note` says why. */
+  total: number | null;
+  /** Percentage of the total weight that had data. */
+  coverage: number;
+  confidence: "high" | "medium" | "low" | null;
+  note: string | null;
+  parts: IgTrendScorePart[];
+  niche: string | null;
+  highPerformer: boolean;
+  emerging: boolean;
 }

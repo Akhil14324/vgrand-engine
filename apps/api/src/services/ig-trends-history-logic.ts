@@ -72,7 +72,7 @@ export interface ReelReading {
 }
 
 /** Gain per 24 hours between two readings, using the real reading times. */
-function perDay(a: { takenAt: Date; value: number }, b: { takenAt: Date; value: number }): number | null {
+export function perDay(a: { takenAt: Date; value: number }, b: { takenAt: Date; value: number }): number | null {
   const hours = (b.takenAt.getTime() - a.takenAt.getTime()) / 3_600_000;
   return hours < 12 ? null : ((b.value - a.value) / hours) * 24;
 }

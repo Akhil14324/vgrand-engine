@@ -121,7 +121,7 @@ function Trends() {
         <CompetitorsTab d={d} history={past} />
       </TabsContent>
       <TabsContent value="reels">
-        <ReelsTab d={d} history={past} />
+        <ReelsTab d={d} history={past} workspaceId={workspaceId} />
       </TabsContent>
       <TabsContent value="trends">
         {past ? <TopicsTab history={past} /> : history.isError ? null : <Skeleton className="h-72 w-full" />}

@@ -137,6 +137,8 @@ d("Instagram Trends (real database, mocked Meta)", () => {
     expect(rival.growth[1]).toMatchObject({ days: 14, change: null, haveDays: 7 });
     expect(past.lastCollectedAt).not.toBeNull();
     expect(past.topicsNote).toMatch(/Insufficient historical data/);
+    expect(past.scoring).toMatchObject({ weights: { views: 25 }, niches: [], canEdit: true });
+    expect(past.reels.every((r) => r.score.parts.find((p) => p.key === "creative")!.points === null)).toBe(true);
   });
 
   it("explains a Meta rate limit and keeps the own account", async () => {
@@ -189,6 +191,12 @@ d("Instagram Trends (real database, mocked Meta)", () => {
     expect((await app.inject({ url: "/instagram-trends/history" })).statusCode).toBe(401);
     expect((await app.inject({ url: "/instagram-trends/history?days=7", headers })).statusCode).toBe(200);
     expect((await app.inject({ url: "/instagram-trends/history?days=8", headers })).statusCode).toBe(400);
+    const put = (payload: object) => app.inject({ method: "PUT", url: "/instagram-trends/scoring", headers, payload });
+    const scoring = { weights: { views: 40, engagement: 20, growth: 20, niche: 20, creative: 0 }, niches: [{ name: "Property", keywords: ["plot"] }] };
+    expect((await put(scoring)).statusCode).toBe(200);
+    expect((await put({ ...scoring, weights: { ...scoring.weights, views: 101 } })).statusCode).toBe(400);
+    const saved = await app.inject({ url: "/instagram-trends/history", headers });
+    expect(saved.json().scoring).toMatchObject({ ...scoring, canEdit: true });
     expect((await app.inject({ url: `/instagram-trends?workspaceId=${randomUUID()}`, headers })).statusCode).toBe(404);
     const codes: number[] = [];
     for (let i = 0; i < 4; i++) codes.push((await app.inject({ method: "POST", url: "/instagram-trends/refresh", headers })).statusCode);

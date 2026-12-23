@@ -7,6 +7,7 @@ import type { IgTrendReel, IgTrendReelHistory, IgTrendsStatus } from "@catgpt/ty
 import { fmtDate } from "@/components/guava-report";
 import { Card } from "@/components/ui/card";
 import { LineChart } from "./line-chart";
+import { ScoreLine } from "./score";
 
 /** A number, or a plain "Unavailable": Instagram not returning it is not zero. */
 export function Value({ n, suffix = "" }: { n: number | null | undefined; suffix?: string }) {
@@ -49,6 +50,7 @@ function ReelTrend({ h }: { h: IgTrendReelHistory }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-2 text-xs">
+      <ScoreLine score={h.score} />
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         {h.gaining && <span className="rounded-full border border-emerald-500/50 bg-emerald-500/10 px-2">Gaining traction</span>}
         {h.unusual && <span className="rounded-full border border-primary/50 bg-primary/10 px-2">Unusually high</span>}
