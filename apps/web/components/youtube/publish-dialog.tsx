@@ -27,6 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/utils";
+import { ContentCheckPanel } from "./content-check-panel";
 import {
   browserZone,
   formatInZone,
@@ -281,6 +282,7 @@ export function PublishDialog({
 
             {/* Details */}
             <div className="space-y-4">
+              {!editing && <ContentCheckPanel source={source?.reelId ? { type: "reel", reelId: source.reelId } : videoFile ? { type: "file", fileId: videoFile.id } : null} channelId={channelId || null} defaultNiche={channel?.settings.categories.join(", ") ?? ""} />}
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Channel">
                   <Select value={channelId} onChange={(e) => setChannelId(e.target.value)} disabled={editing}>

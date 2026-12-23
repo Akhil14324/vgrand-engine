@@ -934,3 +934,192 @@ export interface YoutubeDiscoverDto {
   cached: boolean;
   note: string | null;
 }
+
+/* ------------------------------ brand analyzer ------------------------------ */
+
+export const youtubeBrandQuerySchema = z
+  .object({
+    /** A channel link, @handle or UC id (any public channel, e.g. a competitor). */
+    ref: z.string().trim().max(200).optional(),
+    /** One of the user's connected channels. */
+    channelId: z.string().uuid().optional(),
+  })
+  .refine((v) => Boolean(v.ref) !== Boolean(v.channelId), { message: "Give either a channel link or one connected channel." });
+export type YoutubeBrandQuery = z.infer<typeof youtubeBrandQuerySchema>;
+
+export interface YoutubeBrandScorePart {
+  key: "consistency" | "packaging" | "engagement" | "focus" | "profile";
+  label: string;
+  /** 0-100. */
+  score: number;
+  note: string;
+}
+
+export interface YoutubeBrandTopic {
+  term: string;
+  videos: number;
+  medianViews: number | null;
+}
+
+export interface YoutubeBrandVideo {
+  id: string;
+  title: string;
+  views: number | null;
+  /** Views divided by the channel's median views (1 = typical). */
+  outlierScore: number | null;
+  isShort: boolean;
+  publishedAt: string | null;
+}
+
+export interface YoutubeBrandDto {
+  channel: {
+    id: string;
+    title: string;
+    handle: string | null;
+    description: string;
+    country: string | null;
+    thumbnailUrl: string | null;
+    subscribers: number | null;
+    totalViews: number | null;
+    videoCount: number | null;
+    createdAt: string | null;
+    keywords: string[];
+    hasBanner: boolean;
+    linksInDescription: number;
+  };
+  /** Recent public videos the analysis is based on. */
+  sampleSize: number;
+  cadence: {
+    videosPerWeek: number | null;
+    medianGapDays: number | null;
+    longestGapDays: number | null;
+    daysSinceLast: number | null;
+    status: "steady" | "irregular" | "slow" | "inactive" | "unknown";
+    /** Weekdays (0 = Sunday, UTC) whose videos got the most views, best first. */
+    bestWeekdays: number[];
+  };
+  format: {
+    shortsShare: number | null;
+    medianLongSeconds: number | null;
+    medianViewsShorts: number | null;
+    medianViewsLong: number | null;
+  };
+  performance: {
+    medianViews: number | null;
+    averageViews: number | null;
+    medianLikeRate: number | null;
+    medianCommentRate: number | null;
+    topVideos: YoutubeBrandVideo[];
+  };
+  titles: {
+    averageLength: number | null;
+    questionShare: number | null;
+    numberShare: number | null;
+    capsShare: number | null;
+    emojiShare: number | null;
+    hashtagShare: number | null;
+  };
+  topics: YoutubeBrandTopic[];
+  score: { overall: number; parts: YoutubeBrandScorePart[] };
+  strengths: string[];
+  improvements: string[];
+  unitsSpent: number;
+  cached: boolean;
+  note: string | null;
+}
+
+/**
+ * Pre-post checker for a reel or short: the owner uploads the finished video,
+ * Gemini watches it, and CatGPT answers: is the hook right for the niche, is the
+ * story working, where would people scroll away (an estimate), and should it be
+ * posted normally, tested first (Instagram trial reel) or fixed first.
+ */
+
+export const CONTENT_CHECK_PLATFORMS = ["instagram", "youtube"] as const;
+export type ContentCheckPlatform = (typeof CONTENT_CHECK_PLATFORMS)[number];
+
+/** Longest video the checker accepts (reels and Shorts are at most 3 minutes). */
+export const CONTENT_CHECK_MAX_SECONDS = 180;
+export const CONTENT_CHECK_MIN_SECONDS = 3;
+
+export const contentCheckFieldsSchema = z.object({
+  platform: z.enum(CONTENT_CHECK_PLATFORMS),
+  /** What the channel is about, e.g. "real estate in Ongole". */
+  niche: z.string().trim().min(2).max(100),
+  /** A connected channel: the result then also says what is wrong with that channel. */
+  channelId: z.string().uuid().optional(),
+});
+export type ContentCheckFields = z.infer<typeof contentCheckFieldsSchema>;
+
+/** Check a video already on the server: an uploaded YouTube file or a reel CatGPT made. */
+export const contentCheckSourceSchema = contentCheckFieldsSchema.extend({
+  source: z.discriminatedUnion("type", [z.object({ type: z.literal("file"), fileId: z.string().uuid() }), z.object({ type: z.literal("reel"), reelId: z.string().uuid() })]),
+});
+export type ContentCheckSourceRequest = z.infer<typeof contentCheckSourceSchema>;
+
+export const CONTENT_CHECK_ACTIONS = ["post_now", "test_first", "fix_first"] as const;
+export type ContentCheckAction = (typeof CONTENT_CHECK_ACTIONS)[number];
+
+export type ContentCheckRating = "strong" | "ok" | "weak";
+
+const ccScore = z.preprocess((v) => (typeof v === "string" ? Number(v) : v), z.number().finite().transform((n) => Math.max(0, Math.min(100, Math.round(n)))));
+const ccText = z.preprocess((v) => (typeof v === "string" ? v.trim().slice(0, 600) : ""), z.string());
+const ccMaybeText = z.preprocess((v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 400) : null), z.string().nullable());
+
+/** What the model must return (checked and clamped before anything is shown). */
+export const contentCheckModelSchema = z.object({
+  lengthSec: z.preprocess((v) => (typeof v === "number" || typeof v === "string" ? Number(v) : null), z.number().finite().nullable()).catch(null),
+  hookScore: ccScore,
+  hookWhat: ccText,
+  hookWhy: ccText,
+  hookFix: ccMaybeText,
+  nicheFit: ccText,
+  storyScore: ccScore,
+  storyHook: ccMaybeText,
+  storyBuildUp: ccMaybeText,
+  storyPayoff: ccMaybeText,
+  storyCta: ccMaybeText,
+  storyWhy: ccText,
+  storyFix: ccMaybeText,
+  scrollOff: z
+    .array(z.object({ atSec: z.preprocess((v) => Number(v), z.number().finite().min(0)), reason: ccText }))
+    .max(8)
+    .catch([]),
+  fixes: z.array(ccText).max(8).catch([]),
+});
+export type ContentCheckModelOutput = z.infer<typeof contentCheckModelSchema>;
+
+/** What is wrong (and right) with the channel the video is for, from the Brand analyzer. */
+export interface ContentChannelDiagnosis {
+  channelTitle: string;
+  overall: number;
+  /** Weakest first. */
+  parts: { label: string; score: number; note: string }[];
+  problems: string[];
+  strengths: string[];
+}
+
+export interface ContentCheckDto {
+  platform: ContentCheckPlatform;
+  niche: string;
+  durationSec: number;
+  hook: { score: number; rating: ContentCheckRating; whatHappens: string; why: string; fix: string | null; nicheFit: string };
+  story: {
+    score: number;
+    rating: ContentCheckRating;
+    hook: string | null;
+    buildUp: string | null;
+    payoff: string | null;
+    cta: string | null;
+    why: string;
+    fix: string | null;
+  };
+  /** An estimate from the video itself, not measured viewing data. */
+  scrollOff: { atSec: number; reason: string }[];
+  decision: { action: ContentCheckAction; headline: string; reasons: string[]; platformNote: string };
+  fixes: string[];
+  /** Always true: drop-off is predicted from the footage until the video has real views. */
+  estimated: true;
+  /** Set when a connected channel was given and could be read; null otherwise. */
+  channelDiagnosis: ContentChannelDiagnosis | null;
+}

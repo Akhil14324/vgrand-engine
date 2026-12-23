@@ -35,7 +35,7 @@ import { getChannelForUser, updateChannelSettings, visibleChannelsWhere } from "
 import { parseChannelRefs, parseDaily, parsePrevious, parseTopVideos, periodWindows, rankViral, toViralItem, TtlCache, viewsPerVideo } from "./insights-logic.js";
 
 /** The channel the request names, or the user's first connected one (any channel's token can read public data). */
-async function actingChannel(userId: string, channelId?: string): Promise<ChannelWithAccount> {
+export async function actingChannel(userId: string, channelId?: string): Promise<ChannelWithAccount> {
   if (channelId) return getChannelForUser(userId, channelId);
   const c = await prisma.youtubeChannel.findFirst({
     where: { ...visibleChannelsWhere(userId), status: "connected" },
