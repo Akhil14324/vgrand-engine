@@ -5,6 +5,9 @@ import type {
   CreateYoutubeUploadRequest,
   UpdateYoutubeUploadRequest,
   YoutubeChannelDto,
+  ContentCheckDto,
+  ContentCheckSourceRequest,
+  YoutubeBrandDto,
   YoutubeBulkSettingsRequest,
   YoutubeBulkSettingsResult,
   YoutubeChannelSettingsPatch,
@@ -266,3 +269,17 @@ export const useYoutubeDiscover = (q: string, region: string, enabled: boolean) 
 
 export const useBulkChannelSettings = () =>
   useYtMutation((b: YoutubeBulkSettingsRequest) => apiFetch<YoutubeBulkSettingsResult>("/youtube/channels-bulk", { method: "PATCH", json: b }));
+
+/** Brand report for a connected channel (`channelId`) or any public channel (`ref`). Runs only when the user presses Analyze. */
+export const useYoutubeBrand = (target: { ref?: string; channelId?: string } | null) =>
+  useQuery({
+    queryKey: [KEY, "brand", target],
+    enabled: target !== null,
+    staleTime: 6 * 3_600_000,
+    retry: false,
+    queryFn: () => apiFetch<YoutubeBrandDto>(`/youtube/brand?${new URLSearchParams(target?.channelId ? { channelId: target.channelId } : { ref: target?.ref ?? "" })}`),
+  });
+
+/** Check a video already on the server (an uploaded YouTube file or a reel CatGPT made). */
+export const useContentCheckSource = () =>
+  useMutation({ mutationFn: (b: ContentCheckSourceRequest) => apiFetch<ContentCheckDto>("/youtube/content-check/source", { method: "POST", json: b }) });

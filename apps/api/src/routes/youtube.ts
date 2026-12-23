@@ -12,16 +12,23 @@ import {
   youtubeCalendarQuerySchema,
   youtubeBulkSettingsSchema,
   youtubeChannelSettingsPatchSchema,
+  contentCheckFieldsSchema,
+  contentCheckSourceSchema,
+  VIDEO_MIME_TYPES,
+  youtubeBrandQuerySchema,
   youtubeDiscoverQuerySchema,
   youtubeInsightsQuerySchema,
   youtubeUploadListQuerySchema,
   youtubeViralQuerySchema,
 } from "@catgpt/types";
-import { HttpError, parseBody } from "../lib/errors.js";
+import { env } from "../env.js";
+import { badRequest, HttpError, parseBody } from "../lib/errors.js";
+import { checkStoredVideo, runContentCheck } from "../services/youtube/content-check.js";
 import { storageRoot, verifyFileSignature, insideStorage } from "../services/shorts/storage.js";
 import { getChannelForUser, disconnectChannel, listChannels, listPlaylists, recentVideos, refreshChannelNow, updateChannelSettings } from "../services/youtube/channels.js";
 import { MAX_THUMB_BYTES, MAX_VIDEO_BYTES, storeReceivedFile } from "../services/youtube/files.js";
 import { listEvents, youtubeOverview } from "../services/youtube/overview.js";
+import { brandAnalysis } from "../services/youtube/brand.js";
 import { bulkUpdateSettings, channelInsights, discoverChannels, fleetInsights, viralFeed } from "../services/youtube/insights.js";
 import {
   approveUpload,
@@ -120,6 +127,24 @@ export async function youtubeRoutes(app: FastifyInstance) {
 
   /** Find channels in a niche. */
   app.get("/youtube/discover", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => discoverChannels(req.userId, parseBody(youtubeDiscoverQuerySchema, req.query)));
+
+  /** Brand report for one channel (ours or any public one): cadence, formats, titles, topics, score. About 3 units, cached 6 hours. */
+  app.get("/youtube/brand", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => brandAnalysis(req.userId, parseBody(youtubeBrandQuerySchema, req.query)));
+
+  /** Reel / short checker (multipart: `platform`, `niche`, then `file`). Nothing is stored or posted. */
+  app.post("/youtube/content-check", { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req) => {
+    const file = await req.file({ limits: { fileSize: env.MAX_VIDEO_UPLOAD_MB * 1024 * 1024 } });
+    if (!file) throw badRequest("multipart field 'file' is required");
+    if (!(VIDEO_MIME_TYPES as readonly string[]).includes(file.mimetype)) throw badRequest("Upload an MP4 or MOV video");
+    const field = (f: unknown) => (typeof (f as { value?: unknown } | undefined)?.value === "string" ? ((f as { value: string }).value) : undefined);
+    const fields = parseBody(contentCheckFieldsSchema, { platform: field(file.fields.platform), niche: field(file.fields.niche), channelId: field(file.fields.channelId) || undefined });
+    const buffer = await file.toBuffer();
+    if (file.file.truncated) throw badRequest(`File is larger than ${env.MAX_VIDEO_UPLOAD_MB} MB`);
+    return runContentCheck(req.userId, buffer, file.mimetype, fields);
+  });
+
+  /** The same check for a video already on the server: an uploaded YouTube file or a reel CatGPT made. */
+  app.post("/youtube/content-check/source", { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req) => checkStoredVideo(req.userId, parseBody(contentCheckSourceSchema, req.body)));
 
   /** Smart scheduling: ranked times from measured data only, with a note on what is missing. */
   app.get<{ Params: { id: string }; Querystring: { exclude?: string } }>("/youtube/channels/:id/suggest-times", async (req) => {
