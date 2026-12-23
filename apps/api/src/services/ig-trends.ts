@@ -59,7 +59,7 @@ class GraphFailure extends Error {
   }
 }
 
-async function graphGet(url: string, token: string, params: Record<string, string>): Promise<Record<string, unknown>> {
+export async function graphGet(url: string, token: string, params: Record<string, string>): Promise<Record<string, unknown>> {
   const u = new URL(url);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
   let res: Response;
@@ -79,7 +79,7 @@ type Setup =
   | { ok: true; scopeKey: string; account: SocialAccount; token: string; competitors: string[] };
 
 /** The saved account, checked against what this user may use. */
-async function loadSetup(userId: string, workspaceId: string | null): Promise<Setup> {
+export async function loadSetup(userId: string, workspaceId: string | null): Promise<Setup> {
   const scopeKey = setupScopeKey(userId, workspaceId);
   const setup = await prisma.instagramSetup.findUnique({ where: { scopeKey } });
   if (!setup?.accountId) {

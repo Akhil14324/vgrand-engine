@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { igTrendScoringSchema } from "@catgpt/types";
+import { IG_ANALYSIS_MAX_BYTES, igAnalysisStartSchema, igTrendScoringSchema } from "@catgpt/types";
 import { z } from "zod";
-import { parseBody } from "../lib/errors.js";
+import { HttpError, parseBody } from "../lib/errors.js";
 import { findWorkspaceForUser } from "../lib/workspace-access.js";
+import { getReelAnalysis, saveUpload, startReelAnalysis } from "../services/ig-reel-analysis.js";
 import { getInstagramTrendsHistory, saveInstagramTrendScoring } from "../services/ig-trends-history.js";
 import { getInstagramTrendAudio, getInstagramTrends } from "../services/ig-trends.js";
 
@@ -39,6 +40,36 @@ export async function igTrendsRoutes(app: FastifyInstance) {
     const { workspaceId } = parseBody(query, req.query);
     if (workspaceId) await findWorkspaceForUser(req.userId, workspaceId, { ownerOnly: true });
     return saveInstagramTrendScoring(req.userId, workspaceId ?? null, body);
+  });
+
+  // Running an analysis costs money, so like the other settings it is the owner's to do.
+  const owner = async (userId: string, raw: unknown) => {
+    const { workspaceId } = parseBody(query, raw);
+    if (workspaceId) await findWorkspaceForUser(userId, workspaceId, { ownerOnly: true });
+    return workspaceId ?? null;
+  };
+
+  app.get("/instagram-trends/analysis", async (req) => {
+    const { mediaId } = parseBody(igAnalysisStartSchema, req.query);
+    const { workspaceId, canEdit } = await access(req.userId, req.query);
+    return getReelAnalysis(req.userId, workspaceId, mediaId, canEdit);
+  });
+
+  app.post("/instagram-trends/analysis", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const { mediaId } = parseBody(igAnalysisStartSchema, req.body);
+    const workspaceId = await owner(req.userId, req.query);
+    await startReelAnalysis(req.userId, workspaceId, mediaId);
+    return getReelAnalysis(req.userId, workspaceId, mediaId, true);
+  });
+
+  app.post("/instagram-trends/analysis/upload", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
+    const { mediaId, rights } = parseBody(igAnalysisStartSchema.extend({ rights: z.literal("confirmed") }), req.query);
+    void rights;
+    const workspaceId = await owner(req.userId, req.query);
+    const file = await req.file({ limits: { fileSize: IG_ANALYSIS_MAX_BYTES } });
+    if (!file) throw new HttpError(400, "Choose a video file.");
+    await startReelAnalysis(req.userId, workspaceId, mediaId, await saveUpload(file));
+    return getReelAnalysis(req.userId, workspaceId, mediaId, true);
   });
 
   app.get("/instagram-trends/audio", async (req) => getInstagramTrendAudio(req.userId, await scope(req.userId, req.query)));

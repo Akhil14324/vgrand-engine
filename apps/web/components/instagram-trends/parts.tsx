@@ -6,6 +6,7 @@ import { AlertCircle } from "lucide-react";
 import type { IgTrendReel, IgTrendReelHistory, IgTrendsStatus } from "@catgpt/types";
 import { fmtDate } from "@/components/guava-report";
 import { Card } from "@/components/ui/card";
+import { AnalyzeReel } from "./analysis";
 import { LineChart } from "./line-chart";
 import { ScoreLine } from "./score";
 
@@ -77,7 +78,16 @@ function ReelTrend({ h }: { h: IgTrendReelHistory }) {
   );
 }
 
-export function ReelList({ reels, history }: { reels: IgTrendReel[]; history?: IgTrendReelHistory[] }) {
+export function ReelList({
+  reels,
+  history,
+  analyse,
+}: {
+  reels: IgTrendReel[];
+  history?: IgTrendReelHistory[];
+  /** Given on the Viral Reels tab, which offers "Analyze Reel". */
+  analyse?: { workspaceId: string | null };
+}) {
   return (
     <ul className="space-y-2">
       {reels.map((r) => (
@@ -115,6 +125,7 @@ export function ReelList({ reels, history }: { reels: IgTrendReel[]; history?: I
                 {r.vsUsual !== null && <span className="text-muted-foreground">{r.vsUsual}× this account&apos;s usual views</span>}
               </div>
               {history?.filter((h) => h.mediaId === r.mediaId).map((h) => <ReelTrend key={h.mediaId} h={h} />)}
+              {analyse && <AnalyzeReel workspaceId={analyse.workspaceId} mediaId={r.mediaId} />}
             </div>
           </Card>
         </li>

@@ -310,7 +310,7 @@ export function ReelsTab({ d, history, workspaceId }: Props & { workspaceId: str
       </div>
       <p className="text-xs text-muted-foreground">Engagement is likes plus comments per view. {SCORE_DISCLAIMER}</p>
       {shown.length ? (
-        <ReelList reels={shown} history={history?.reels} />
+        <ReelList reels={shown} history={history?.reels} analyse={{ workspaceId }} />
       ) : filtered ? (
         <Notice>No Reel matches these filters. Reels without a number never pass a minimum for it.</Notice>
       ) : (
