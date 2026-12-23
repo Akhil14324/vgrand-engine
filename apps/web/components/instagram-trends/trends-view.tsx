@@ -17,6 +17,7 @@ import { useInstagramTrends, useInstagramTrendsHistory, useRefreshInstagramTrend
 import { IG_TRENDS_RANGES } from "@catgpt/types";
 import { fmtDate } from "@/components/guava-report";
 import { TopicsTab } from "./history";
+import { RecommendationsTab } from "./recommendations";
 import { Notice, StatusNotice } from "./parts";
 import { AudioTab, CompetitorsTab, OverviewTab, ReelsTab } from "./tabs";
 
@@ -26,6 +27,7 @@ const TABS = [
   ["reels", "Viral Reels"],
   ["trends", "Trends"],
   ["audio", "Audio"],
+  ["ideas", "Recommendations"],
 ] as const;
 
 /** Brand Engine → Instagram Trends: your account and saved rivals. Not a global or regional chart. */
@@ -84,7 +86,7 @@ function Trends() {
           ))}
         </TabsList>
         {/* Audio is read separately (cached for an hour), so this time and button would not apply to it. */}
-        <div className={`flex-wrap items-center gap-2 text-xs text-muted-foreground ${tab === "audio" ? "hidden" : "flex"}`}>
+        <div className={`flex-wrap items-center gap-2 text-xs text-muted-foreground ${tab === "audio" || tab === "ideas" ? "hidden" : "flex"}`}>
           {tab !== "trends" && (
             <Select aria-label="History range" value={String(days)} onChange={(e) => setDays(Number(e.target.value))} className="h-8 w-auto text-xs">
               {IG_TRENDS_RANGES.map((n) => (
@@ -105,7 +107,7 @@ function Trends() {
           </Button>
         </div>
       </div>
-      {tab !== "audio" && past && (
+      {tab !== "audio" && tab !== "ideas" && past && (
         <p className="text-xs text-muted-foreground">
           {past.lastCollectedAt
             ? `Last successful collection: ${fmtDate(past.lastCollectedAt)}, ${new Date(past.lastCollectedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. History since ${fmtDate(past.collectingSince!)}.`
@@ -128,6 +130,13 @@ function Trends() {
       </TabsContent>
       <TabsContent value="audio">
         <AudioTab workspaceId={workspaceId} />
+      </TabsContent>
+      <TabsContent value="ideas">
+        <RecommendationsTab
+          workspaceId={workspaceId}
+          brands={(brands ?? []).filter((b) => (b.workspaceId ?? null) === workspaceId)}
+          activeId={resolveActiveBrand(brands, chosen)?.id ?? null}
+        />
       </TabsContent>
     </Tabs>
   );

@@ -1,8 +1,16 @@
 import type { FastifyInstance } from "fastify";
-import { IG_ANALYSIS_MAX_BYTES, igAnalysisStartSchema, igTrendScoringSchema } from "@catgpt/types";
+import {
+  IG_ANALYSIS_MAX_BYTES,
+  igAnalysisStartSchema,
+  igIdeaBatchSchema,
+  igIdeaRegenerateSchema,
+  igIdeaUpdateSchema,
+  igTrendScoringSchema,
+} from "@catgpt/types";
 import { z } from "zod";
 import { HttpError, parseBody } from "../lib/errors.js";
 import { findWorkspaceForUser } from "../lib/workspace-access.js";
+import { getIdeas, startIdeaBatch, startIdeaRegenerate, startIdeaScript, updateIdea } from "../services/ig-ideas.js";
 import { getReelAnalysis, saveUpload, startReelAnalysis } from "../services/ig-reel-analysis.js";
 import { getInstagramTrendsHistory, saveInstagramTrendScoring } from "../services/ig-trends-history.js";
 import { getInstagramTrendAudio, getInstagramTrends } from "../services/ig-trends.js";
@@ -70,6 +78,40 @@ export async function igTrendsRoutes(app: FastifyInstance) {
     if (!file) throw new HttpError(400, "Choose a video file.");
     await startReelAnalysis(req.userId, workspaceId, mediaId, await saveUpload(file));
     return getReelAnalysis(req.userId, workspaceId, mediaId, true);
+  });
+
+  // Reel recommendations. Reading is free; writing with AI and deciding are the owner's.
+  const idParam = z.object({ id: z.string().uuid() });
+  const paid = { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } };
+
+  app.get("/instagram-trends/ideas", async (req) => {
+    const { brandId } = parseBody(z.object({ brandId: z.string().uuid() }), req.query);
+    const { workspaceId, canEdit } = await access(req.userId, req.query);
+    return getIdeas(req.userId, workspaceId, brandId, canEdit);
+  });
+
+  app.post("/instagram-trends/ideas", paid, async (req) => {
+    const body = igIdeaBatchSchema.parse(req.body);
+    return startIdeaBatch(req.userId, await owner(req.userId, req.query), body);
+  });
+
+  app.post("/instagram-trends/ideas/:id/script", paid, async (req) => {
+    const { id } = parseBody(idParam, req.params);
+    await startIdeaScript(req.userId, await owner(req.userId, req.query), id);
+    return { ok: true };
+  });
+
+  app.post("/instagram-trends/ideas/:id/regenerate", paid, async (req) => {
+    const { id } = parseBody(idParam, req.params);
+    const body = igIdeaRegenerateSchema.parse(req.body);
+    await startIdeaRegenerate(req.userId, await owner(req.userId, req.query), id, body.section, body.instruction);
+    return { ok: true };
+  });
+
+  app.patch("/instagram-trends/ideas/:id", async (req) => {
+    const { id } = parseBody(idParam, req.params);
+    const body = parseBody(igIdeaUpdateSchema, req.body);
+    return updateIdea(req.userId, await owner(req.userId, req.query), id, body);
   });
 
   app.get("/instagram-trends/audio", async (req) => getInstagramTrendAudio(req.userId, await scope(req.userId, req.query)));

@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { IgReelAnalysisState, IgTrendAudioDto, IgTrendScoring, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
+import type { IgIdeasState, IgReelAnalysisState, IgTrendAudioDto, IgTrendScoring, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const qs = (workspaceId: string | null) => (workspaceId ? `?workspaceId=${workspaceId}` : "");
@@ -83,5 +83,30 @@ export function useStartReelAnalysis(workspaceId: string | null, mediaId: string
       });
     },
     onSuccess: (state) => qc.setQueryData(["ig-trends", "analysis", workspaceId, mediaId], state),
+  });
+}
+
+const ideasKey = (workspaceId: string | null, brandId: string) => ["ig-trends", "ideas", workspaceId, brandId];
+
+/** Saved ideas and the stored evidence. Polls only while the AI is writing. */
+export function useReelIdeas(workspaceId: string | null, brandId: string) {
+  return useQuery({
+    queryKey: ideasKey(workspaceId, brandId),
+    queryFn: () =>
+      apiFetch<IgIdeasState>(`/instagram-trends/ideas?brandId=${brandId}${workspaceId ? `&workspaceId=${workspaceId}` : ""}`),
+    refetchInterval: (query) => (query.state.data?.running ? 4000 : false),
+  });
+}
+
+/** Every change to ideas: generate, script, regenerate, edit, approve or reject. */
+export function useReelIdeaAction(workspaceId: string | null, brandId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, method = "POST", body }: { path: string; method?: "POST" | "PATCH"; body?: unknown }) =>
+      apiFetch<{ cached?: boolean }>(`/instagram-trends/ideas${path}${workspaceId ? `?workspaceId=${workspaceId}` : ""}`, {
+        method,
+        json: body ?? {},
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ideasKey(workspaceId, brandId) }),
   });
 }
