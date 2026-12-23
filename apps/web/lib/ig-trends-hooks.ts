@@ -110,3 +110,33 @@ export function useReelIdeaAction(workspaceId: string | null, brandId: string) {
     onSettled: () => qc.invalidateQueries({ queryKey: ideasKey(workspaceId, brandId) }),
   });
 }
+
+/** Production drafts: create, edit, make the project, mark a guide complete. */
+export function useProductionAction(workspaceId: string | null, brandId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, method = "POST", body }: { path: string; method?: "POST" | "PATCH"; body?: unknown }) =>
+      apiFetch<{ id?: string }>(`/instagram-trends/productions${path}${workspaceId ? `?workspaceId=${workspaceId}` : ""}`, { method, json: body ?? {} }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ideasKey(workspaceId, brandId) }),
+  });
+}
+
+/** A carousel goes through the ordinary image pipeline; its request key stops a second set. */
+export function useStartCarousel(workspaceId: string | null, brandId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (carousel: { prompt: string; slides: number; requestKey: string }) =>
+      apiFetch<{ conversationId: string }>("/generations", {
+        method: "POST",
+        json: {
+          prompt: carousel.prompt,
+          imageCount: carousel.slides,
+          requestKey: carousel.requestKey,
+          carouselAspect: "portrait",
+          brandId,
+          ...(workspaceId ? { workspaceId } : {}),
+        },
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ideasKey(workspaceId, brandId) }),
+  });
+}

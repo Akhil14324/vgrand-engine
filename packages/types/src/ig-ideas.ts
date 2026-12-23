@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { IgProductionDto } from "./ig-production";
 
 /* Instagram Trends Phase 5: AI Reel recommendations. Shared by the API and the web app. */
 
@@ -114,6 +115,7 @@ export interface IgIdeaDto {
   costUsd: number;
   createdAt: string;
   updatedAt: string;
+  productions: IgProductionDto[];
 }
 
 export const igIdeaBatchSchema = z.object({

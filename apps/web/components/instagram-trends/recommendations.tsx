@@ -4,12 +4,15 @@ import { useState, type ReactNode } from "react";
 import {
   IG_IDEA_BATCH,
   IG_IDEA_CARD_SECTIONS,
+  IG_IDEA_STAGE_LABELS,
+  ideaStage,
   IG_IDEA_LANGUAGES,
   IG_IDEA_SCRIPT_SECTIONS,
   IG_IDEA_SECTION_LABELS,
   type IgEvidence,
   type IgIdeaDto,
   type IgIdeaLanguage,
+  type IgIdeaStage,
   type IgIdeaScene,
   type IgIdeaSection,
   type IgIdeasState,
@@ -24,6 +27,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useReelIdeaAction, useReelIdeas } from "@/lib/ig-trends-hooks";
 import { Notice } from "./parts";
+import { Paid, rupees } from "./paid";
+import { Productions } from "./production";
 
 type Action = ReturnType<typeof useReelIdeaAction>;
 export interface IdeaBrand {
@@ -54,39 +59,6 @@ export function RecommendationsTab({ workspaceId, brands, activeId }: { workspac
   );
 }
 
-const rupees = (usd: number, rate: number) => `₹${(usd * rate).toFixed(usd * rate < 10 ? 1 : 0)}`;
-
-/** A paid button: the first press shows the estimate, the second spends. */
-function Paid({ label, cost, onConfirm, disabled }: { label: string; cost: string; onConfirm: () => void; disabled?: boolean }) {
-  const [asking, setAsking] = useState(false);
-  if (!asking) {
-    return (
-      <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => setAsking(true)}>
-        {label}
-      </Button>
-    );
-  }
-  return (
-    <span className="flex flex-wrap items-center gap-2 text-sm">
-      Paid AI call, about {cost}.
-      <Button
-        type="button"
-        size="sm"
-        disabled={disabled}
-        onClick={() => {
-          setAsking(false);
-          onConfirm();
-        }}
-      >
-        Yes, {label.toLowerCase()}
-      </Button>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
-        Cancel
-      </Button>
-    </span>
-  );
-}
-
 function Evidence({ items }: { items: IgEvidence[] }) {
   return (
     <ul className="space-y-2">
@@ -112,11 +84,11 @@ function Evidence({ items }: { items: IgEvidence[] }) {
 function ForBrand({ workspaceId, brandId }: { workspaceId: string | null; brandId: string }) {
   const query = useReelIdeas(workspaceId, brandId);
   const act = useReelIdeaAction(workspaceId, brandId);
-  const [status, setStatus] = useState<IgIdeaStatus>("suggested");
+  const [stage, setStage] = useState<IgIdeaStage>("suggested");
   const state = query.data;
   if (query.isError) return <Notice tone="error">Couldn&apos;t load recommendations. Please try again.</Notice>;
   if (!state) return <Skeleton className="h-72 w-full" />;
-  const shown = state.ideas.filter((i) => i.status === status);
+  const shown = state.ideas.filter((i) => ideaStage(i) === stage);
   return (
     <div className="space-y-4">
       {state.notes.map((n) => (
@@ -156,15 +128,15 @@ function ForBrand({ workspaceId, brandId }: { workspaceId: string | null; brandI
       <Generate state={state} brandId={brandId} act={act} />
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Ideas by status">
-        {(["suggested", "approved", "rejected"] as const).map((s) => (
-          <Button key={s} type="button" size="sm" variant={status === s ? "default" : "outline"} onClick={() => setStatus(s)} aria-pressed={status === s}>
-            {s[0]!.toUpperCase() + s.slice(1)} ({state.ideas.filter((i) => i.status === s).length})
+        {(Object.keys(IG_IDEA_STAGE_LABELS) as IgIdeaStage[]).map((s) => (
+          <Button key={s} type="button" size="sm" variant={stage === s ? "default" : "outline"} onClick={() => setStage(s)} aria-pressed={stage === s}>
+            {IG_IDEA_STAGE_LABELS[s]} ({state.ideas.filter((i) => ideaStage(i) === s).length})
           </Button>
         ))}
       </div>
-      {!shown.length && <p className="text-sm text-muted-foreground">No {status} ideas.</p>}
+      {!shown.length && <p className="text-sm text-muted-foreground">No ideas are {IG_IDEA_STAGE_LABELS[stage].toLowerCase()}.</p>}
       {shown.map((idea) => (
-        <Idea key={idea.id} idea={idea} state={state} act={act} />
+        <Idea key={idea.id} idea={idea} state={state} act={act} workspaceId={workspaceId} brandId={brandId} />
       ))}
     </div>
   );
@@ -221,7 +193,7 @@ function Generate({ state, brandId, act }: { state: IgIdeasState; brandId: strin
   );
 }
 
-function Idea({ idea, state, act }: { idea: IgIdeaDto; state: IgIdeasState; act: Action }) {
+function Idea({ idea, state, act, workspaceId, brandId }: { idea: IgIdeaDto; state: IgIdeasState; act: Action; workspaceId: string | null; brandId: string }) {
   const c = idea.content;
   const writable = state.canEdit && state.configured;
   const busy = act.isPending || !!state.running;
@@ -232,7 +204,7 @@ function Idea({ idea, state, act }: { idea: IgIdeaDto; state: IgIdeasState; act:
       <CardHeader>
         <CardTitle className="break-words">{c.title}</CardTitle>
         <p className="text-xs text-muted-foreground">
-          AI suggestion · {c.format || "format not stated"} · {IG_IDEA_LANGUAGES.find((l) => l.code === idea.language)?.label} · {fmtDate(idea.createdAt)} · AI cost{" "}
+          AI suggestion · {IG_IDEA_STAGE_LABELS[ideaStage(idea)]} · {c.format || "format not stated"} · {IG_IDEA_LANGUAGES.find((l) => l.code === idea.language)?.label} · {fmtDate(idea.createdAt)} · AI cost{" "}
           {rupees(idea.costUsd, state.usdInr)}
         </p>
       </CardHeader>
@@ -290,6 +262,7 @@ function Idea({ idea, state, act }: { idea: IgIdeaDto; state: IgIdeasState; act:
             )}
           </div>
         )}
+        <Productions idea={idea} workspaceId={workspaceId} brandId={brandId} isOwner={state.canEdit} usdInr={state.usdInr} />
       </CardContent>
     </Card>
   );
