@@ -1,7 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { sortTrendReels, type IgTrendAccount, type IgTrendAudio, type IgTrendReelSort, type IgTrendsDto, type IgTrendsHistoryDto } from "@catgpt/types";
+import {
+  sortTrendReels,
+  type IgTrendAccount,
+  type IgTrendAudio,
+  type IgTrendReel,
+  type IgTrendReelHistory,
+  type IgTrendsDto,
+  type IgTrendsHistoryDto,
+} from "@catgpt/types";
 import { fmtDate } from "@/components/guava-report";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
@@ -9,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useInstagramTrendAudio } from "@/lib/ig-trends-hooks";
 import { AccountCharts, GrowthTable } from "./history";
 import { Notice, ReelList, SetupLink, StatusNotice, Value } from "./parts";
+import { SCORE_DISCLAIMER, ScoreSettings } from "./score";
 
 const AccountErrors = ({ accounts }: { accounts: IgTrendAccount[] }) => (
   <>
@@ -100,6 +109,21 @@ const EXPLAIN =
 
 type Props = { d: IgTrendsDto; history?: IgTrendsHistoryDto };
 
+function TopOpportunities({ d, history }: { d: IgTrendsDto; history: IgTrendsHistoryDto }) {
+  const scores = new Map(history.reels.map((r) => [r.mediaId, r.score.total]));
+  const top = d.reels
+    .filter((r) => scores.get(r.mediaId) != null)
+    .sort((a, b) => scores.get(b.mediaId)! - scores.get(a.mediaId)!)
+    .slice(0, 5);
+  return (
+    <div className="space-y-2">
+      <h2 className="font-medium">Top opportunities</h2>
+      <p className="text-xs text-muted-foreground">{SCORE_DISCLAIMER}</p>
+      {top.length ? <ReelList reels={top} history={history.reels} /> : <Notice>No Reel has enough evidence for a score yet.</Notice>}
+    </div>
+  );
+}
+
 export function OverviewTab({ d, history }: Props) {
   const own = d.accounts.find((a) => a.own);
   const cutoff = Date.now() - 30 * 86_400_000;
@@ -140,6 +164,7 @@ export function OverviewTab({ d, history }: Props) {
           <AccountsTable accounts={d.accounts} />
         </CardContent>
       </Card>
+      {history && <TopOpportunities d={d} history={history} />}
       {history && <GrowthTable history={history} only={history.days >= 30 ? 30 : history.days} />}
       {history && (
         <div className="space-y-2">
@@ -180,18 +205,67 @@ export function CompetitorsTab({ d, history }: Props) {
   );
 }
 
-export function ReelsTab({ d, history }: Props) {
-  const [sort, setSort] = useState<IgTrendReelSort>("views");
+type Sort = "score" | "views" | "likes" | "comments" | "engagement" | "momentum" | "niche";
+const engagementRate = (r: IgTrendReel) => (r.views && r.likes !== null && r.comments !== null ? (r.likes + r.comments) / r.views : null);
+/** Highest first; Reels without the number go last. */
+const by = (value: (r: IgTrendReel) => number | null | undefined) => (a: IgTrendReel, b: IgTrendReel) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || 0;
+
+const SHOW: [string, string, (h: IgTrendReelHistory) => boolean][] = [
+  ["all", "All Reels", () => true],
+  ["high", "High performers", (h) => h.score.highPerformer],
+  ["emerging", "Emerging opportunities", (h) => h.score.emerging],
+  ["gaining", "Gaining traction", (h) => h.gaining],
+  ["unusual", "Unusually high", (h) => h.unusual],
+];
+
+export function ReelsTab({ d, history, workspaceId }: Props & { workspaceId: string | null }) {
+  const [sort, setSort] = useState<Sort>("views");
   const [who, setWho] = useState("rivals");
   const [only, setOnly] = useState("all");
-  const picked = new Set((history?.reels ?? []).filter((r) => (only === "gaining" ? r.gaining : r.unusual)).map((r) => r.mediaId));
-  const shown = sortTrendReels(
-    d.reels.filter((r) => (who === "rivals" ? !r.own : who === "all" || r.handle === who) && (only === "all" || picked.has(r.mediaId))),
-    sort,
-  ).slice(0, 30);
+  const [niche, setNiche] = useState("");
+  const [min, setMin] = useState({ score: 0, views: 0, engagement: 0, momentum: 0 });
+  const past = new Map((history?.reels ?? []).map((r) => [r.mediaId, r]));
+  const show = SHOW.find(([id]) => id === only)![2];
+  const filtered = only !== "all" || niche !== "" || Object.values(min).some(Boolean);
+  const value: Record<Exclude<Sort, "niche">, (r: IgTrendReel) => number | null | undefined> = {
+    score: (r) => past.get(r.mediaId)?.score.total,
+    views: (r) => r.views,
+    likes: (r) => r.likes,
+    comments: (r) => r.comments,
+    engagement: engagementRate,
+    momentum: (r) => past.get(r.mediaId)?.momentum,
+  };
+  const matches = (r: IgTrendReel) => {
+    const h = past.get(r.mediaId);
+    if (only !== "all" && !(h && show(h))) return false;
+    if (niche && h?.score.niche !== niche) return false;
+    // A Reel without the number never passes a minimum for it.
+    if (min.score && !((h?.score.total ?? -1) >= min.score)) return false;
+    if (min.views && !((r.views ?? -1) >= min.views)) return false;
+    if (min.engagement && !((engagementRate(r) ?? -1) * 100 >= min.engagement)) return false;
+    return !min.momentum || (h?.momentum ?? -1) > min.momentum;
+  };
+  const shown = d.reels
+    .filter((r) => (who === "rivals" ? !r.own : who === "all" || r.handle === who) && matches(r))
+    .sort(
+      sort === "niche"
+        ? (a, b) => (past.get(a.mediaId)?.score.niche ?? "~").localeCompare(past.get(b.mediaId)?.score.niche ?? "~") || by(value.score)(a, b)
+        : by(value[sort]),
+    )
+    .slice(0, 30);
+  const minimum = (key: keyof typeof min, label: string, options: [number, string][]) => (
+    <Select aria-label={label} value={String(min[key])} onChange={(e) => setMin({ ...min, [key]: Number(e.target.value) })} className="w-auto" disabled={!history}>
+      {options.map(([n, text]) => (
+        <option key={n} value={n}>
+          {text}
+        </option>
+      ))}
+    </Select>
+  );
   return (
     <div className="space-y-3">
       <AccountErrors accounts={d.accounts} />
+      {history && <ScoreSettings scoring={history.scoring} workspaceId={workspaceId} />}
       <div className="flex flex-wrap gap-2">
         <Select aria-label="Accounts" value={who} onChange={(e) => setWho(e.target.value)} className="w-auto">
           <option value="rivals">All rivals</option>
@@ -203,25 +277,42 @@ export function ReelsTab({ d, history }: Props) {
             </option>
           ))}
         </Select>
-        <Select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as IgTrendReelSort)} className="w-auto">
+        <Select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="w-auto">
+          <option value="score">Highest score</option>
           <option value="views">Most views</option>
           <option value="likes">Most likes</option>
           <option value="comments">Most comments</option>
+          <option value="engagement">Highest engagement</option>
+          <option value="momentum">Most momentum</option>
+          <option value="niche">By niche</option>
         </Select>
         <Select aria-label="Show" value={only} onChange={(e) => setOnly(e.target.value)} className="w-auto" disabled={!history}>
-          <option value="all">All Reels</option>
-          <option value="gaining">Gaining traction</option>
-          <option value="unusual">Unusually high</option>
+          {SHOW.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
         </Select>
+        {!!history?.scoring.niches.length && (
+          <Select aria-label="Niche" value={niche} onChange={(e) => setNiche(e.target.value)} className="w-auto">
+            <option value="">Any niche</option>
+            {history.scoring.niches.map((n, i) => (
+              <option key={i} value={n.name}>
+                {n.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {minimum("score", "Minimum score", [[0, "Any score"], [50, "Score 50+"], [70, "Score 70+"]])}
+        {minimum("views", "Minimum views", [[0, "Any views"], [1000, "1,000+ views"], [10000, "10,000+ views"]])}
+        {minimum("engagement", "Minimum engagement", [[0, "Any engagement"], [2, "Engagement 2%+"], [5, "Engagement 5%+"]])}
+        {minimum("momentum", "Momentum", [[0, "Any momentum"], [1, "Rising momentum"]])}
       </div>
+      <p className="text-xs text-muted-foreground">Engagement is likes plus comments per view. {SCORE_DISCLAIMER}</p>
       {shown.length ? (
         <ReelList reels={shown} history={history?.reels} />
-      ) : only !== "all" ? (
-        <Notice>
-          {only === "gaining"
-            ? "No Reel is speeding up right now. A Reel needs readings on 3 days before this can be judged."
-            : "No Reel is at 3× its account's typical views. Typical needs 5 Reels at least a week old."}
-        </Notice>
+      ) : filtered ? (
+        <Notice>No Reel matches these filters. Reels without a number never pass a minimum for it.</Notice>
       ) : (
         <Notice>
           No Reels to show. {!d.competitorsConfigured && <SetupLink>Add rival accounts on the Instagram page</SetupLink>}

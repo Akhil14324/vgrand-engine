@@ -692,6 +692,8 @@ model InstagramSetup {
   scopeKey    String   @unique
   accountId   String? // SocialAccount id (not a FK: disconnecting keeps the rivals)
   competitors String[]
+  /// Instagram Trends score weights and niche keywords; null = defaults.
+  trendScoring Json?
   updatedAt   DateTime @updatedAt
   createdAt   DateTime @default(now())
 }

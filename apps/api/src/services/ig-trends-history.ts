@@ -1,14 +1,19 @@
 import { prisma } from "@catgpt/db";
 import {
   GUAVA_MAX_COMPETITORS,
+  IG_TRENDS_DEFAULT_WEIGHTS,
   IG_TRENDS_HISTORY_DAYS,
   IG_TRENDS_UNUSUAL_TIMES,
+  igTrendScoringSchema,
+  type IgTrendScoring,
   type IgTrendReelHistory,
   type IgTrendsHistoryDto,
   type IgTrendsStatus,
 } from "@catgpt/types";
+import { HttpError } from "../lib/errors.js";
 import { setupScopeKey } from "./guava-content.js";
 import { baseline, followerSeries, growthAll, performanceSeries, reelMovement, topics, vsTypical } from "./ig-trends-history-logic.js";
+import { scoreReel, type ScoreReel } from "./ig-trends-score-logic.js";
 import { findUsableAccount } from "./social/accounts.js";
 
 /** Instagram Trends over time, worked out only from stored readings. No call to Instagram. */
@@ -16,7 +21,25 @@ import { findUsableAccount } from "./social/accounts.js";
 const DAY_MS = 86_400_000;
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-export async function getInstagramTrendsHistory(userId: string, workspaceId: string | null, days: number): Promise<IgTrendsHistoryDto> {
+/** The saved weights and niches, or the defaults when none (or unreadable ones) are saved. */
+function savedScoring(json: unknown): IgTrendScoring {
+  const parsed = igTrendScoringSchema.safeParse(json);
+  return parsed.success ? parsed.data : { weights: IG_TRENDS_DEFAULT_WEIGHTS, niches: [] };
+}
+
+export async function saveInstagramTrendScoring(userId: string, workspaceId: string | null, scoring: IgTrendScoring) {
+  const scopeKey = setupScopeKey(userId, workspaceId);
+  const { count } = await prisma.instagramSetup.updateMany({ where: { scopeKey }, data: { trendScoring: scoring } });
+  if (!count) throw new HttpError(400, "Add your Instagram account first: Brand Engine → Instagram.");
+  return scoring;
+}
+
+export async function getInstagramTrendsHistory(
+  userId: string,
+  workspaceId: string | null,
+  days: number,
+  canEdit = true,
+): Promise<IgTrendsHistoryDto> {
   const empty = (status: IgTrendsStatus, message: string | null): IgTrendsHistoryDto => ({
     status,
     message,
@@ -27,6 +50,7 @@ export async function getInstagramTrendsHistory(userId: string, workspaceId: str
     reels: [],
     topics: [],
     topicsNote: null,
+    scoring: { ...savedScoring(null), canEdit },
   });
   const scopeKey = setupScopeKey(userId, workspaceId);
   const setup = await prisma.instagramSetup.findUnique({ where: { scopeKey } });
@@ -86,6 +110,16 @@ export async function getInstagramTrendsHistory(userId: string, workspaceId: str
     };
   });
 
+  const scoring = savedScoring(setup.trendScoring);
+  const scored: ScoreReel[] = latest.map((r) => ({
+    mediaId: r.mediaId,
+    handle: r.handle,
+    caption: r.caption,
+    postedAt: posted(r.postedAt),
+    readings: byReel.get(r.mediaId)!.map((x) => ({ day: isoDay(x.takenOn), takenAt: x.takenAt, views: x.views, likes: x.likes, comments: x.comments })),
+  }));
+  const byHandle = new Map(handles.map((h) => [h, scored.filter((r) => r.handle === h)]));
+
   const reels: IgTrendReelHistory[] = latest.flatMap((last) => {
     const points = byReel.get(last.mediaId)!.map((r) => ({ day: isoDay(r.takenOn), takenAt: r.takenAt, views: r.views, likes: r.likes, comments: r.comments }));
     if (!inRange(points).length) return [];
@@ -102,6 +136,13 @@ export async function getInstagramTrendsHistory(userId: string, workspaceId: str
         ...reelMovement(points, today),
         vsTypical: times,
         unusual: times !== null && times >= IG_TRENDS_UNUSUAL_TIMES,
+        score: scoreReel(
+          scored.find((r) => r.mediaId === last.mediaId)!,
+          byHandle.get(last.handle)!,
+          scoring,
+          today,
+          typical.get(last.handle)!.medianViews,
+        ),
       },
     ];
   });
@@ -128,5 +169,6 @@ export async function getInstagramTrendsHistory(userId: string, workspaceId: str
     reels,
     topics: read.topics,
     topicsNote: read.note,
+    scoring: { ...scoring, canEdit },
   };
 }
