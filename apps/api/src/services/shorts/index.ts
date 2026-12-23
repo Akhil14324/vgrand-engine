@@ -11,6 +11,7 @@ import { registerReelHandlers } from "./reel-service.js";
 import { registerIgAutomationHandlers } from "../ig-automation/processor.js";
 import { registerWhatsappHandlers } from "../whatsapp/processor.js";
 import { registerPerformanceHandlers } from "../marketing-agents/performance.js";
+import { registerTrendsHandlers } from "../ig-trends.js";
 import { registerFollowUpDigest } from "../crm/followup-digest.js";
 import { registerFollowUpDue } from "../crm/followup-due.js";
 import { registerCrmIntelSweep } from "../crm/intel.js";
@@ -45,6 +46,7 @@ export function startShortsFactory(): void {
     registerIgAutomationHandlers();
     registerWhatsappHandlers();
     registerPerformanceHandlers();
+    registerTrendsHandlers();
     registerReportHandlers();
     registerFollowUpDigest();
     registerFollowUpDue();

@@ -2068,6 +2068,29 @@ model IgSnapshot {
   @@index([scopeKey, own, isReel])
 }
 
+/// Instagram Trends: one row per Reel per day (own account and rivals), so change over time can be shown.
+/// Separate from IgSnapshot, whose day-1/day-7 rows feed the forecasts. null = Instagram did not return it.
+model IgTrendSnapshot {
+  id        String    @id @default(uuid())
+  /// Same key as InstagramSetup.scopeKey (user:<id> | ws:<id>).
+  scopeKey  String
+  handle    String
+  own       Boolean
+  mediaId   String
+  takenOn   DateTime  @db.Date
+  postedAt  DateTime?
+  permalink String?
+  caption   String    @default("") @db.Text
+  followers Int?
+  views     Int?
+  likes     Int?
+  comments  Int?
+  takenAt   DateTime  @default(now())
+
+  @@unique([scopeKey, mediaId, takenOn])
+  @@index([scopeKey, handle, takenOn])
+}
+
 /// A trackable WhatsApp link for one reel, post, ad or QR code. Leads whose first message carries the code are credited to it.
 model TrackingLink {
   id        String   @id @default(uuid())
