@@ -107,6 +107,9 @@ const envSchema = z.object({
   /** Instagram Trends video analysis: model (defaults to GEMINI_MODEL) and monthly spending cap per account/workspace. */
   IG_ANALYSIS_MODEL: opt(z.string().min(1)),
   IG_ANALYSIS_MONTHLY_LIMIT_USD: z.coerce.number().positive().default(5),
+  /** Instagram Trends Reel recommendations: the same two settings. */
+  IG_IDEAS_MODEL: opt(z.string().min(1)),
+  IG_IDEAS_MONTHLY_LIMIT_USD: z.coerce.number().positive().default(3),
   /** Brand Strategist Instagram review: Gemini model that watches reels (uses GOOGLE_AI_API_KEY). */
   GEMINI_MODEL: z.string().default("gemini-3.8-flash"),
   RUNWAY_API_KEY: opt(z.string().min(1)),

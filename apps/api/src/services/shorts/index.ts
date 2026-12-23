@@ -13,6 +13,7 @@ import { registerWhatsappHandlers } from "../whatsapp/processor.js";
 import { registerPerformanceHandlers } from "../marketing-agents/performance.js";
 import { registerTrendsHandlers } from "../ig-trends.js";
 import { registerReelAnalysisHandlers } from "../ig-reel-analysis.js";
+import { registerIdeaHandlers } from "../ig-ideas.js";
 import { registerFollowUpDigest } from "../crm/followup-digest.js";
 import { registerFollowUpDue } from "../crm/followup-due.js";
 import { registerCrmIntelSweep } from "../crm/intel.js";
@@ -49,6 +50,7 @@ export function startShortsFactory(): void {
     registerPerformanceHandlers();
     registerTrendsHandlers();
     registerReelAnalysisHandlers();
+  registerIdeaHandlers();
     registerReportHandlers();
     registerFollowUpDigest();
     registerFollowUpDue();

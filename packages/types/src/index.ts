@@ -1175,3 +1175,4 @@ export * from "./shooting-guide-i18n";
 export * from "./shooting-guide-setup";
 export * from "./shooting-guide-plan";
 export * from "./ig-analysis";
+export * from "./ig-ideas";

@@ -2902,3 +2902,48 @@ model IgReelAnalysis {
   @@index([scopeKey, mediaId, createdAt])
   @@index([scopeKey, createdAt])
 }
+
+/// One AI Reel recommendation (Instagram Trends). Rejected ones are kept so they aren't suggested again.
+model IgReelIdea {
+  id        String    @id @default(uuid())
+  scopeKey  String
+  brandId   String
+  userId    String
+  language  String    @default("en")
+  status    String    @default("suggested") // suggested | approved | rejected
+  content   Json
+  evidence  Json
+  model     String
+  costUsd   Float     @default(0)
+  decidedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([scopeKey, brandId, createdAt])
+}
+
+/// One paid AI call for recommendations: what it cost, and a lock against paying twice.
+model IgIdeaRun {
+  id           String    @id @default(uuid())
+  scopeKey     String
+  brandId      String
+  userId       String
+  kind         String // batch | script | section
+  ideaId       String?
+  status       String    @default("processing") // processing | completed | failed
+  activeKey    String?   @unique
+  model        String
+  request      Json
+  evidenceHash String?
+  inputTokens  Int       @default(0)
+  outputTokens Int       @default(0)
+  costUsd      Float     @default(0)
+  estimateUsd  Float     @default(0)
+  message      String?   @db.Text
+  startedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+
+  @@index([scopeKey, brandId, createdAt])
+  @@index([scopeKey, createdAt])
+}
