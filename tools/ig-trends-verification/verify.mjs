@@ -8,9 +8,11 @@
  *   node verify.mjs --check-database --read-production-db
  *       connects only: no Meta request, needs only DATABASE_URL.
  *
- *   node verify.mjs --live --read-production-db --account yourhandle
+ *   node verify.mjs --live --read-production-db --account yourhandle [--in-railway]
  *       needs DATABASE_URL, SOCIAL_TOKEN_KEY, META_APP_ID, META_APP_SECRET
  *       (optional META_GRAPH_VERSION, PRISMA_CLIENT_DIR).
+ *       --in-railway: run by hand inside the Railway service (see README.md). Accepts
+ *       the internal database address, prints the report and writes no file.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -22,16 +24,17 @@ import { checkDatabase, describeError, describeUrl } from "./src/diagnose.mjs";
 import { renderReport } from "./src/report.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const USAGE = "Use --offline, or --live --read-production-db --account handle";
+const USAGE = "Use --offline, or --live --read-production-db --account handle [--in-railway]";
 
 export function parseArgs(argv) {
-  const out = { offline: false, live: false, check: false, readDb: false, account: null, hashtag: null };
+  const out = { offline: false, live: false, check: false, readDb: false, inRailway: false, account: null, hashtag: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--offline") out.offline = true;
     else if (a === "--live") out.live = true;
     else if (a === "--check-database") out.check = true;
     else if (a === "--read-production-db") out.readDb = true;
+    else if (a === "--in-railway") out.inRailway = true;
     else if ((a === "--account" || a === "--hashtag") && argv[i + 1] && !argv[i + 1].startsWith("--")) out[a.slice(2)] = argv[++i];
     else throw new Error(`Unknown or incomplete option. ${USAGE}`);
   }
@@ -48,8 +51,8 @@ export function prismaClientPath(env) {
   return createRequire(path.join(base, "package.json")).resolve("@prisma/client");
 }
 
-async function openDatabase(env) {
-  const url = describeUrl(env.DATABASE_URL, { insideRailway: env.VERIFY_IN_RAILWAY === "1" });
+async function openDatabase(env, insideRailway) {
+  const url = describeUrl(env.DATABASE_URL, { insideRailway });
   console.log(`Database address type: ${url.host}; sslmode ${url.ssl ? "set" : "not set"}.`);
   if (url.problem) throw new Error(`Database (address): ${url.problem}`);
   const { PrismaClient } = (await import(pathToFileURL(prismaClientPath(env)).href)).default;
@@ -61,7 +64,7 @@ async function main() {
   if (args.check) {
     const env = { ...process.env };
     if (!env.DATABASE_URL) throw new Error("DATABASE_URL is not set");
-    const prisma = await openDatabase(env);
+    const prisma = await openDatabase(env, args.inRailway);
     try {
       await checkDatabase(prisma);
     } finally {
@@ -83,7 +86,7 @@ async function main() {
     for (const k of ["DATABASE_URL", "SOCIAL_TOKEN_KEY", "META_APP_ID", "META_APP_SECRET"]) {
       if (!env[k]) throw new Error(`${k} is not set`);
     }
-    const prisma = await openDatabase(env);
+    const prisma = await openDatabase(env, args.inRailway);
     try {
       const account = await loadAccount(prisma, { handle: args.account, keyHex: env.SOCIAL_TOKEN_KEY });
       input = { ...account, appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, version: env.META_GRAPH_VERSION };
@@ -93,11 +96,17 @@ async function main() {
   }
   const run = await runChecks(input);
   const mode = args.live ? "live" : "offline";
-  const file = path.join(here, "output", `${mode}-report.md`);
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, renderReport(run, { mode, date: new Date().toISOString().slice(0, 10) }));
+  const report = renderReport(run, { mode, date: new Date().toISOString().slice(0, 10) });
+  if (args.inRailway && args.live) {
+    console.log(report);
+  } else {
+    const file = path.join(here, "output", `${mode}-report.md`);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, report);
+  }
   for (const [key, r] of Object.entries(run.results)) console.log(`${key.padEnd(10)} ${r.status}`);
-  console.log(`${run.requests} GET requests${mode === "offline" ? " (mocked)" : ""}. Report: output/${mode}-report.md`);
+  const where = args.inRailway && args.live ? "Report printed above; no file written." : `Report: output/${mode}-report.md`;
+  console.log(`${run.requests} GET requests${mode === "offline" ? " (mocked)" : ""}. ${where}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

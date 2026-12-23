@@ -36,6 +36,13 @@ test("errors are described without their message", () => {
   assert.equal(describeError(new Error("x")), null);
 });
 
+test("--in-railway is off unless asked for", () => {
+  const live = ["--live", "--read-production-db", "--account", "me"];
+  assert.equal(parseArgs(live).inRailway, false);
+  assert.equal(parseArgs([...live, "--in-railway"]).inRailway, true);
+  assert.throws(() => parseArgs([...live, "--in-railway", "--hashtag", "x"]), /disabled/);
+});
+
 test("check mode needs the confirmation flag and no other mode", () => {
   assert.throws(() => parseArgs(["--check-database"]), /read-production-db/);
   assert.throws(() => parseArgs(["--check-database", "--live", "--read-production-db"]));
