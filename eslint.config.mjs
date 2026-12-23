@@ -23,6 +23,13 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
+  {
+    // Standalone Node scripts.
+    files: ["tools/**/*.mjs"],
+    languageOptions: {
+      globals: { AbortSignal: "readonly", Buffer: "readonly", Response: "readonly", URL: "readonly", console: "readonly", fetch: "readonly", process: "readonly", require: "readonly", setTimeout: "readonly" },
+    },
+  },
   ...tseslint.configs.recommended,
   {
     // Pragmatic baseline — tighten these as the code cleans up.
