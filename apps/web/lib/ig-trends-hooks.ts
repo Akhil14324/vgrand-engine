@@ -1,7 +1,7 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { IgTrendAudioDto, IgTrendsDto } from "@catgpt/types";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { IgTrendAudioDto, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const qs = (workspaceId: string | null) => (workspaceId ? `?workspaceId=${workspaceId}` : "");
@@ -30,5 +30,15 @@ export function useInstagramTrendAudio(workspaceId: string | null) {
     queryKey: ["ig-trends", "audio", workspaceId],
     staleTime: 60 * 60 * 1000,
     queryFn: () => apiFetch<IgTrendAudioDto>(`/instagram-trends/audio${qs(workspaceId)}`),
+  });
+}
+
+/** Stored history. `readAt` is the live read it follows, so a refresh shows its new readings. */
+export function useInstagramTrendsHistory(workspaceId: string | null, days: number, readAt: string | null | undefined) {
+  return useQuery({
+    queryKey: ["ig-trends", "history", workspaceId, days, readAt],
+    enabled: readAt !== undefined,
+    placeholderData: keepPreviousData,
+    queryFn: () => apiFetch<IgTrendsHistoryDto>(`/instagram-trends/history?days=${days}${workspaceId ? `&workspaceId=${workspaceId}` : ""}`),
   });
 }

@@ -87,3 +87,88 @@ export function sortTrendReels(reels: IgTrendReel[], key: IgTrendReelSort): IgTr
     return y - x;
   });
 }
+
+/* -------------------------------- history --------------------------------- */
+
+export const IG_TRENDS_RANGES = [7, 14, 30, 90] as const;
+export const IG_TRENDS_GROWTH_DAYS = [7, 14, 30] as const;
+/** A Reel this old or older counts towards an account's typical performance. */
+export const IG_TRENDS_SETTLED_DAYS = 7;
+export const IG_TRENDS_UNUSUAL_TIMES = 3;
+
+export interface IgTrendGrowth {
+  days: number;
+  /** null = not enough history (see haveDays) or no reading near the start date. */
+  change: number | null;
+  pct: number | null;
+  from: string | null;
+  to: string | null;
+  /** Days between the first and latest stored readings. */
+  haveDays: number;
+}
+
+export interface IgTrendBaseline {
+  medianViews: number | null;
+  p25Views: number | null;
+  p75Views: number | null;
+  /** Settled Reels with a view count behind these numbers. */
+  sample: number;
+}
+
+export interface IgTrendAccountHistory {
+  handle: string;
+  own: boolean;
+  lastCollectedAt: string | null;
+  /** One entry per stored day; `change` only when the day before is stored too. */
+  followers: { day: string; followers: number | null; change: number | null }[];
+  growth: IgTrendGrowth[];
+  /** Median views of settled Reels read on each day. */
+  performance: { day: string; medianViews: number | null }[];
+  baseline: IgTrendBaseline;
+}
+
+export interface IgTrendReelHistory {
+  mediaId: string;
+  handle: string;
+  own: boolean;
+  permalink: string | null;
+  caption: string;
+  postedAt: string | null;
+  points: { day: string; views: number | null; likes: number | null; comments: number | null }[];
+  /** Views gained per 24 hours between the last two readings. */
+  viewsPerDay: number | null;
+  viewGrowthPct: number | null;
+  /** Likes + comments gained per day in the last 3 days over the 3 days before. */
+  momentum: number | null;
+  gaining: boolean;
+  vsTypical: number | null;
+  unusual: boolean;
+}
+
+export type IgTrendTopicKind = "hashtag" | "phrase" | "pattern" | "theme";
+export type IgTrendTopicClass = "emerging" | "growing" | "established" | "declining" | "insufficient";
+
+export interface IgTrendTopic {
+  kind: IgTrendTopicKind;
+  label: string;
+  status: IgTrendTopicClass;
+  why: string;
+  recent: number;
+  previous: number;
+  accounts: string[];
+  medianVsTypical: number | null;
+  examples: { handle: string; permalink: string | null; caption: string }[];
+}
+
+export interface IgTrendsHistoryDto {
+  status: IgTrendsStatus;
+  message: string | null;
+  days: number;
+  lastCollectedAt: string | null;
+  collectingSince: string | null;
+  accounts: IgTrendAccountHistory[];
+  reels: IgTrendReelHistory[];
+  topics: IgTrendTopic[];
+  /** Why topics could not be classified, when there is too little to compare. */
+  topicsNote: string | null;
+}

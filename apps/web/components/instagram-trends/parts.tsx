@@ -1,11 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle } from "lucide-react";
-import type { IgTrendReel, IgTrendsStatus } from "@catgpt/types";
+import type { IgTrendReel, IgTrendReelHistory, IgTrendsStatus } from "@catgpt/types";
 import { fmtDate } from "@/components/guava-report";
 import { Card } from "@/components/ui/card";
+import { LineChart } from "./line-chart";
 
 /** A number, or a plain "Unavailable": Instagram not returning it is not zero. */
 export function Value({ n, suffix = "" }: { n: number | null | undefined; suffix?: string }) {
@@ -43,7 +44,38 @@ export function StatusNotice({ status, message }: { status: IgTrendsStatus; mess
   );
 }
 
-export function ReelList({ reels }: { reels: IgTrendReel[] }) {
+/** What the stored readings say about one Reel, with its charts on demand. */
+function ReelTrend({ h }: { h: IgTrendReelHistory }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {h.gaining && <span className="rounded-full border border-emerald-500/50 bg-emerald-500/10 px-2">Gaining traction</span>}
+        {h.unusual && <span className="rounded-full border border-primary/50 bg-primary/10 px-2">Unusually high</span>}
+        <span className="text-muted-foreground">
+          {h.viewsPerDay === null
+            ? "View growth: insufficient historical data"
+            : `${h.viewsPerDay > 0 ? "+" : ""}${h.viewsPerDay.toLocaleString()} views a day${h.viewGrowthPct === null ? "" : ` (${h.viewGrowthPct > 0 ? "+" : ""}${h.viewGrowthPct}%)`}`}
+        </span>
+        <span className="text-muted-foreground">
+          {h.momentum === null ? "Engagement momentum: insufficient data" : `Engagement momentum ${h.momentum}×`}
+        </span>
+        <button type="button" className="underline" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide history" : "History"}
+        </button>
+      </div>
+      {open && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {(["views", "likes", "comments"] as const).map((key) => (
+            <LineChart key={key} label={key[0]!.toUpperCase() + key.slice(1)} points={h.points.map((p) => ({ day: p.day, value: p[key] }))} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ReelList({ reels, history }: { reels: IgTrendReel[]; history?: IgTrendReelHistory[] }) {
   return (
     <ul className="space-y-2">
       {reels.map((r) => (
@@ -80,6 +112,7 @@ export function ReelList({ reels }: { reels: IgTrendReel[] }) {
                 </span>
                 {r.vsUsual !== null && <span className="text-muted-foreground">{r.vsUsual}× this account&apos;s usual views</span>}
               </div>
+              {history?.filter((h) => h.mediaId === r.mediaId).map((h) => <ReelTrend key={h.mediaId} h={h} />)}
             </div>
           </Card>
         </li>

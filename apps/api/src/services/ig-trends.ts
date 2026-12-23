@@ -15,13 +15,13 @@ import { clip, competitorErrorReason, wellFormed } from "./guava-content-logic.j
 import { setupScopeKey } from "./guava-content.js";
 import { isPermissionError } from "./ig-insights-logic.js";
 import { getInstagramInsights } from "./ig-insights.js";
+import { baseline, nextCollection, vsTypical } from "./ig-trends-history-logic.js";
 import {
   accountRow,
   isUnknownPath,
   parseAudio,
   parseRival,
   rivalFields,
-  withVsUsual,
   type FollowerPoint,
 } from "./ig-trends-logic.js";
 import { enqueueJob, rearmJob, registerJobHandler, type JobResult } from "./shorts/jobs.js";
@@ -38,7 +38,6 @@ import { ensureFreshToken } from "./social/tokens.js";
 
 const CACHE_MS = 10 * 60_000;
 const AUDIO_CACHE_MS = 60 * 60_000;
-const COLLECT_EVERY_MS = 24 * 3600_000;
 /** /ig_audio is newer than some Graph versions; retried here when the app's version doesn't know it. */
 const AUDIO_FALLBACK_VERSION = "v26.0";
 
@@ -113,36 +112,103 @@ const emptyDto = (status: IgTrendsStatus, message: string): IgTrendsDto => ({
 const today = () => new Date(new Date().toISOString().slice(0, 10));
 const daysAgo = (n: number) => new Date(today().getTime() - n * 24 * 3600_000);
 
-/** Today's numbers, once per Reel per day. */
-async function record(scopeKey: string, reels: IgTrendReel[], followers: Map<string, number | null>) {
-  if (!reels.length) return;
+interface AccountReading {
+  handle: string;
+  own: boolean;
+  followers: number | null;
+  mediaCount: number | null;
+}
+
+/**
+ * Today's reading: one row per account and per Reel per day. A later reading the
+ * same day replaces the numbers, but a number that is now missing never blanks
+ * one already stored.
+ */
+async function record(scopeKey: string, accounts: AccountReading[], reels: IgTrendReel[], captions: Map<string, string>) {
   const takenOn = today();
-  await prisma.igTrendSnapshot.createMany({
-    skipDuplicates: true,
-    data: reels.map((r) => ({
-      scopeKey,
-      handle: r.handle,
-      own: r.own,
-      mediaId: r.mediaId,
-      takenOn,
-      postedAt: r.postedAt ? new Date(r.postedAt) : null,
-      permalink: r.permalink,
-      caption: wellFormed(r.caption),
-      followers: followers.get(r.handle) ?? null,
-      views: r.views,
-      likes: r.likes,
-      comments: r.comments,
-    })),
-  });
+  const takenAt = new Date();
+  const known = <T>(v: T | null) => v ?? undefined;
+  await prisma.$transaction([
+    ...accounts.map((a) =>
+      prisma.igTrendAccountSnapshot.upsert({
+        where: { scopeKey_handle_takenOn: { scopeKey, handle: a.handle, takenOn } },
+        create: { scopeKey, handle: a.handle, own: a.own, takenOn, takenAt, followers: a.followers, mediaCount: a.mediaCount },
+        update: { takenAt, followers: known(a.followers), mediaCount: known(a.mediaCount) },
+      }),
+    ),
+    ...reels.map((r) => {
+      const full = captions.get(r.mediaId);
+      return prisma.igTrendSnapshot.upsert({
+        where: { scopeKey_mediaId_takenOn: { scopeKey, mediaId: r.mediaId, takenOn } },
+        create: {
+          scopeKey,
+          handle: r.handle,
+          own: r.own,
+          mediaId: r.mediaId,
+          takenOn,
+          takenAt,
+          postedAt: r.postedAt ? new Date(r.postedAt) : null,
+          permalink: r.permalink,
+          caption: wellFormed(full ?? r.caption),
+          followers: accounts.find((a) => a.handle === r.handle)?.followers ?? null,
+          views: r.views,
+          likes: r.likes,
+          comments: r.comments,
+        },
+        update: {
+          // The reading time belongs to the view count: growth per day is worked out from it.
+          takenAt: r.views === null ? undefined : takenAt,
+          caption: full === undefined ? undefined : wellFormed(full),
+          views: known(r.views),
+          likes: known(r.likes),
+          comments: known(r.comments),
+        },
+      });
+    }),
+  ]);
 }
 
 async function history(scopeKey: string): Promise<FollowerPoint[]> {
-  const rows = await prisma.igTrendSnapshot.findMany({
+  const rows = await prisma.igTrendAccountSnapshot.findMany({
     where: { scopeKey, takenOn: { gte: daysAgo(IG_TRENDS_HISTORY_DAYS) } },
     select: { handle: true, takenOn: true, followers: true },
-    distinct: ["handle", "takenOn"],
   });
   return rows.map((r) => ({ handle: r.handle, day: r.takenOn.toISOString().slice(0, 10), followers: r.followers }));
+}
+
+/** "Above usual" against each account's typical settled Reel, from the stored readings. */
+async function againstTypical(scopeKey: string, reels: IgTrendReel[]): Promise<IgTrendReel[]> {
+  const rows = await prisma.igTrendSnapshot.findMany({
+    where: { scopeKey, takenOn: { gte: daysAgo(IG_TRENDS_HISTORY_DAYS) }, views: { not: null } },
+    select: { handle: true, mediaId: true, postedAt: true, views: true },
+    orderBy: { takenOn: "desc" },
+    distinct: ["mediaId"],
+  });
+  const now = new Date();
+  const typical = new Map(
+    [...new Set(rows.map((r) => r.handle))].map((handle) => [
+      handle,
+      baseline(
+        rows.filter((r) => r.handle === handle).map((r) => ({ postedAt: r.postedAt?.toISOString() ?? null, views: r.views })),
+        now,
+      ),
+    ]),
+  );
+  return reels.map((r) => {
+    const b = typical.get(r.handle);
+    return { ...r, vsUsual: b ? vsTypical(r.views, b) : null };
+  });
+}
+
+/** The own Reels' full captions: the Insights module only keeps the first 300 characters. */
+async function ownCaptions(igId: string, token: string): Promise<[string, string][]> {
+  try {
+    const json = await graphGet(`${graphBase()}/${encodeURIComponent(igId)}/media`, token, { fields: "id,caption", limit: "50" });
+    return ((json.data as { id?: string; caption?: string }[] | undefined) ?? []).flatMap((m): [string, string][] => (m.id ? [[m.id, m.caption ?? ""]] : []));
+  } catch (err) {
+    log("warn", "captions.failed", { error: (err as Error).message });
+    return [];
+  }
 }
 
 export async function getInstagramTrends(
@@ -159,8 +225,9 @@ export async function getInstagramTrends(
   if (!opts.refresh && hit && Date.now() - hit.at < CACHE_MS) return hit.dto;
 
   const ownHandle = (account.handle ?? "").replace(/^@/, "");
-  const [insights, rivals] = await Promise.all([
+  const [insights, ownFull, rivals] = await Promise.all([
     getInstagramInsights(userId, workspaceId, { refresh: opts.refresh }),
+    ownCaptions(account.externalAccountId, token),
     Promise.all(
       competitors.map(async (handle) => {
         try {
@@ -170,7 +237,7 @@ export async function getInstagramTrends(
           return { handle, error: null as string | null, ...parseRival(json, handle) };
         } catch (err) {
           log("warn", "rival.failed", { scopeKey, handle, error: (err as Error).message });
-          return { handle, error: competitorErrorReason((err as Error).message), followers: null, mediaCount: null, reels: [] };
+          return { handle, error: competitorErrorReason((err as Error).message), followers: null, mediaCount: null, reels: [], captions: [] };
         }
       }),
     ),
@@ -192,15 +259,18 @@ export async function getInstagramTrends(
   }));
   const ownFollowers = insights.account?.followers ?? null;
   const groups = [
-    { handle: ownHandle, own: true, followers: ownFollowers, mediaCount: null, reels: withVsUsual(ownReels), error: ownOk ? null : insights.message },
-    ...rivals.map((r) => ({ ...r, own: false, reels: withVsUsual(r.reels) })),
+    { handle: ownHandle, own: true, followers: ownFollowers, mediaCount: null, reels: ownReels, error: ownOk ? null : insights.message },
+    ...rivals.map((r) => ({ ...r, own: false })),
   ];
-  const reels = groups.flatMap((g) => g.reels);
+  let reels = groups.flatMap((g) => g.reels);
+  const captions = new Map([...ownFull, ...rivals.flatMap((r) => r.captions)]);
 
   let points: FollowerPoint[] = [];
   try {
-    await record(scopeKey, reels, new Map(groups.map((g) => [g.handle, g.followers])));
+    // Only accounts that were actually read, so a failed read never counts as a collection.
+    await record(scopeKey, groups.filter((g) => (g.own ? ownOk : !g.error)), reels, captions);
     points = await history(scopeKey);
+    reels = await againstTypical(scopeKey, reels);
   } catch (err) {
     // The page still shows today's numbers when history can't be stored.
     log("warn", "history.failed", { scopeKey, error: (err as Error).message });
@@ -264,7 +334,7 @@ export async function getInstagramTrendAudio(userId: string, workspaceId: string
 
 /* --------------------------------- the job -------------------------------- */
 
-/** Reads every saved setup once, drops old rows, then schedules itself for tomorrow. Never dies. */
+/** Reads every saved setup once, drops old rows, then schedules itself for the next 23:30 India time. Never dies. */
 export async function collectAll(): Promise<JobResult> {
   const setups = await prisma.instagramSetup.findMany({ where: { accountId: { not: null } }, select: { scopeKey: true, accountId: true } });
   for (const s of setups) {
@@ -278,8 +348,10 @@ export async function collectAll(): Promise<JobResult> {
       log("warn", "collect.failed", { scopeKey: s.scopeKey, error: (err as Error).message });
     }
   }
-  await prisma.igTrendSnapshot.deleteMany({ where: { takenOn: { lt: daysAgo(IG_TRENDS_HISTORY_DAYS) } } });
-  return { deferUntil: new Date(Date.now() + COLLECT_EVERY_MS) };
+  const old = { where: { takenOn: { lt: daysAgo(IG_TRENDS_HISTORY_DAYS) } } };
+  await prisma.igTrendSnapshot.deleteMany(old);
+  await prisma.igTrendAccountSnapshot.deleteMany(old);
+  return { deferUntil: nextCollection(new Date()) };
 }
 
 export function registerTrendsHandlers(): void {

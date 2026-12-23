@@ -1,17 +1,22 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, RefreshCw } from "lucide-react";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { resolveActiveBrand, useBrandMode } from "@/lib/brand-mode";
 import { useBrands } from "@/lib/hooks";
-import { useInstagramTrends, useRefreshInstagramTrends } from "@/lib/ig-trends-hooks";
+import { useInstagramTrends, useInstagramTrendsHistory, useRefreshInstagramTrends } from "@/lib/ig-trends-hooks";
+import { IG_TRENDS_RANGES } from "@catgpt/types";
+import { fmtDate } from "@/components/guava-report";
+import { TopicsTab } from "./history";
 import { Notice, StatusNotice } from "./parts";
 import { AudioTab, CompetitorsTab, OverviewTab, ReelsTab } from "./tabs";
 
@@ -19,6 +24,7 @@ const TABS = [
   ["overview", "Overview"],
   ["competitors", "Competitors"],
   ["reels", "Viral Reels"],
+  ["trends", "Trends"],
   ["audio", "Audio"],
 ] as const;
 
@@ -58,6 +64,9 @@ function Trends() {
   const router = useRouter();
   const param = useSearchParams().get("tab");
   const tab = TABS.some(([id]) => id === param) ? param! : "overview";
+  const [days, setDays] = useState<number>(30);
+  const history = useInstagramTrendsHistory(workspaceId, days, trends.data ? trends.data.fetchedAt : undefined);
+  const past = history.data?.status === "ok" ? history.data : undefined;
 
   if (brandsLoading || trends.isLoading) return <Skeleton className="h-72 w-full" />;
   if (!trends.data) return <Notice tone="error">Couldn&apos;t load Instagram Trends. Please try again.</Notice>;
@@ -75,7 +84,16 @@ function Trends() {
           ))}
         </TabsList>
         {/* Audio is read separately (cached for an hour), so this time and button would not apply to it. */}
-        <div className={`items-center gap-2 text-xs text-muted-foreground ${tab === "audio" ? "hidden" : "flex"}`}>
+        <div className={`flex-wrap items-center gap-2 text-xs text-muted-foreground ${tab === "audio" ? "hidden" : "flex"}`}>
+          {tab !== "trends" && (
+            <Select aria-label="History range" value={String(days)} onChange={(e) => setDays(Number(e.target.value))} className="h-8 w-auto text-xs">
+              {IG_TRENDS_RANGES.map((n) => (
+                <option key={n} value={n}>
+                  Last {n} days
+                </option>
+              ))}
+            </Select>
+          )}
           {d.fetchedAt && <span>Updated {new Date(d.fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
           <Button
             size="sm"
@@ -87,15 +105,26 @@ function Trends() {
           </Button>
         </div>
       </div>
+      {tab !== "audio" && past && (
+        <p className="text-xs text-muted-foreground">
+          {past.lastCollectedAt
+            ? `Last successful collection: ${fmtDate(past.lastCollectedAt)}, ${new Date(past.lastCollectedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. History since ${fmtDate(past.collectingSince!)}.`
+            : "Nothing has been collected yet."}
+        </p>
+      )}
+      {tab !== "audio" && history.isError && <Notice tone="error">Couldn&apos;t load the history. The numbers below are today&apos;s only.</Notice>}
       {d.status !== "ok" && <StatusNotice status={d.status} message={d.message} />}
       <TabsContent value="overview">
-        <OverviewTab d={d} />
+        <OverviewTab d={d} history={past} />
       </TabsContent>
       <TabsContent value="competitors">
-        <CompetitorsTab d={d} />
+        <CompetitorsTab d={d} history={past} />
       </TabsContent>
       <TabsContent value="reels">
-        <ReelsTab d={d} />
+        <ReelsTab d={d} history={past} />
+      </TabsContent>
+      <TabsContent value="trends">
+        {past ? <TopicsTab history={past} /> : history.isError ? null : <Skeleton className="h-72 w-full" />}
       </TabsContent>
       <TabsContent value="audio">
         <AudioTab workspaceId={workspaceId} />
