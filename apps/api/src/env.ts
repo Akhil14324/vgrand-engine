@@ -104,6 +104,9 @@ const envSchema = z.object({
   FISH_DEFAULT_VOICE_ID: opt(z.string().min(1)),
   /** Reel studio generated clips (phase 6). Each provider is optional; its models are unavailable without the key. */
   GOOGLE_AI_API_KEY: opt(z.string().min(1)),
+  /** Instagram Trends video analysis: model (defaults to GEMINI_MODEL) and monthly spending cap per account/workspace. */
+  IG_ANALYSIS_MODEL: opt(z.string().min(1)),
+  IG_ANALYSIS_MONTHLY_LIMIT_USD: z.coerce.number().positive().default(5),
   /** Brand Strategist Instagram review: Gemini model that watches reels (uses GOOGLE_AI_API_KEY). */
   GEMINI_MODEL: z.string().default("gemini-3.8-flash"),
   RUNWAY_API_KEY: opt(z.string().min(1)),

@@ -28,7 +28,7 @@ function key(): string {
 export type GeminiPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } }
-  | { fileData: { mimeType: string; fileUri: string } };
+  | { fileData: { mimeType: string; fileUri: string }; videoMetadata?: { startOffset?: string; endOffset?: string; fps?: number } };
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -40,6 +40,12 @@ async function readError(res: Response): Promise<string> {
 }
 
 /** One generateContent call that must return a JSON object. */
+/** Billed tokens of one call; thinking is billed as output. */
+export interface GeminiUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export async function geminiJson(opts: {
   system: string;
   parts: GeminiPart[];
@@ -51,6 +57,8 @@ export async function geminiJson(opts: {
   maxOutputTokens?: number;
   /** Per-request timeout; defaults to 180s. Short jobs (sorting posts) use less so a stuck call fails fast. */
   timeoutMs?: number;
+  /** Told what each answered call used, including an answer that turns out unreadable. */
+  onUsage?: (usage: GeminiUsage) => void;
 }): Promise<Record<string, unknown>> {
   // A cut-off or malformed answer is retried once: it is usually a one-off.
   try {
@@ -72,6 +80,7 @@ async function geminiJsonOnce(opts: {
   thinking?: "low" | "medium";
   maxOutputTokens?: number;
   timeoutMs?: number;
+  onUsage?: (usage: GeminiUsage) => void;
 }): Promise<Record<string, unknown>> {
   const model = opts.model ?? env.GEMINI_MODEL;
   const send = (withThinking: boolean) =>
@@ -109,7 +118,10 @@ async function geminiJsonOnce(opts: {
   })) as {
     candidates?: { finishReason?: string; content?: { parts?: { text?: string }[] } }[];
     promptFeedback?: { blockReason?: string };
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
   };
+  const used = json.usageMetadata;
+  if (used) opts.onUsage?.({ inputTokens: used.promptTokenCount ?? 0, outputTokens: (used.candidatesTokenCount ?? 0) + (used.thoughtsTokenCount ?? 0) });
   if (json.promptFeedback?.blockReason) throw new GeminiError(`Gemini blocked the request (${json.promptFeedback.blockReason})`);
   const raw = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
   const finish = json.candidates?.[0]?.finishReason ?? "unknown";

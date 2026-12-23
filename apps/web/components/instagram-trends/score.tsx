@@ -111,7 +111,7 @@ export function ScoreSettings({ scoring, workspaceId }: { scoring: Scoring; work
               </label>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground">Creative quality is not scored yet, so its weight only lowers the coverage shown.</p>
+          <p className="text-xs text-muted-foreground">Creative quality counts only for Reels whose video has been analysed (Analyze Reel).</p>
           <div className="space-y-2">
             <p className="font-medium">Niches</p>
             {!f.niches.length && <p className="text-xs text-muted-foreground">None saved, so niche relevance is not counted.</p>}

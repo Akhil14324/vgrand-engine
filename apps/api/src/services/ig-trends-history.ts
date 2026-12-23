@@ -13,6 +13,7 @@ import {
 import { HttpError } from "../lib/errors.js";
 import { setupScopeKey } from "./guava-content.js";
 import { baseline, followerSeries, growthAll, performanceSeries, reelMovement, topics, vsTypical } from "./ig-trends-history-logic.js";
+import { creativeForScore } from "./ig-reel-analysis-logic.js";
 import { scoreReel, type ScoreReel } from "./ig-trends-score-logic.js";
 import { findUsableAccount } from "./social/accounts.js";
 
@@ -68,10 +69,18 @@ export async function getInstagramTrendsHistory(
   const today = isoDay(now);
   const oldest = new Date(Date.parse(today) - IG_TRENDS_HISTORY_DAYS * DAY_MS);
   const where = { scopeKey, handle: { in: handles }, takenOn: { gte: oldest } };
-  const [accountRows, reelRows] = await Promise.all([
+  const [accountRows, reelRows, analyses] = await Promise.all([
     prisma.igTrendAccountSnapshot.findMany({ where, orderBy: { takenOn: "asc" } }),
     prisma.igTrendSnapshot.findMany({ where, orderBy: { takenOn: "asc" } }),
+    // Only analyses that watched the video can be scored.
+    prisma.igReelAnalysis.findMany({
+      where: { scopeKey, status: "completed", source: { in: ["instagram", "upload"] } },
+      orderBy: { createdAt: "desc" },
+      distinct: ["mediaId"],
+      select: { mediaId: true, source: true, result: true },
+    }),
   ]);
+  const creative = new Map(analyses.map((a) => [a.mediaId, creativeForScore(a.result, a.source)]));
 
   const from = isoDay(new Date(Date.parse(today) - days * DAY_MS));
   const inRange = <T extends { day: string }>(rows: T[]) => rows.filter((r) => r.day >= from);
@@ -116,6 +125,7 @@ export async function getInstagramTrendsHistory(
     handle: r.handle,
     caption: r.caption,
     postedAt: posted(r.postedAt),
+    creative: creative.get(r.mediaId),
     readings: byReel.get(r.mediaId)!.map((x) => ({ day: isoDay(x.takenOn), takenAt: x.takenAt, views: x.views, likes: x.likes, comments: x.comments })),
   }));
   const byHandle = new Map(handles.map((h) => [h, scored.filter((r) => r.handle === h)]));

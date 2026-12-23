@@ -2872,3 +2872,33 @@ model ShootingGuide {
   @@index([userId, updatedAt])
   @@map("shooting_guides")
 }
+
+/// One AI analysis of a Reel (Instagram Trends). Runs are kept, so spend can be totalled; videos are never stored.
+model IgReelAnalysis {
+  id           String    @id @default(uuid())
+  /// Same key as InstagramSetup.scopeKey (user:<id> | ws:<id>).
+  scopeKey     String
+  mediaId      String
+  handle       String
+  userId       String
+  /// "instagram" | "upload" | "thumbnail" | "caption"; null until known
+  source       String?
+  status       String    @default("processing") // processing | completed | failed
+  /// scope|media while processing, so the same Reel is never paid for twice at once
+  activeKey    String?   @unique
+  model        String
+  result       Json?
+  reasons      Json?
+  measured     Json?
+  inputTokens  Int       @default(0)
+  outputTokens Int       @default(0)
+  costUsd      Float     @default(0)
+  estimateUsd  Float     @default(0)
+  error        String?   @db.Text
+  startedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+
+  @@index([scopeKey, mediaId, createdAt])
+  @@index([scopeKey, createdAt])
+}

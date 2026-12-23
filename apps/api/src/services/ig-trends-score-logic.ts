@@ -9,6 +9,8 @@ export interface ScoreReel {
   caption: string;
   postedAt: string | null;
   readings: ReelReading[];
+  /** From AI video analysis; absent until the video has been analysed. */
+  creative?: { points: number; detail: string } | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -143,7 +145,7 @@ export function scoreReel(reel: ScoreReel, account: ScoreReel[], scoring: IgTren
     engagement: engagementMeasure(reel, peers),
     growth: growthMeasure(reel, peers, today),
     niche: nicheMeasure(reel, scoring.niches),
-    creative: none("Not analysed: creative quality and hook need AI video analysis, which is not built."),
+    creative: reel.creative ?? none("Not analysed: use Analyze Reel to have the video watched."),
   };
   const parts: IgTrendScorePart[] = (Object.keys(measures) as IgTrendScorePartKey[]).map((key) => ({
     key,

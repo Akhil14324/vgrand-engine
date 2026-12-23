@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { IgTrendAudioDto, IgTrendScoring, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
+import type { IgReelAnalysisState, IgTrendAudioDto, IgTrendScoring, IgTrendsDto, IgTrendsHistoryDto } from "@catgpt/types";
 import { apiFetch } from "@/lib/api";
 
 const qs = (workspaceId: string | null) => (workspaceId ? `?workspaceId=${workspaceId}` : "");
@@ -50,5 +50,38 @@ export function useSaveTrendScoring(workspaceId: string | null) {
       apiFetch<IgTrendScoring>(`/instagram-trends/scoring${qs(workspaceId)}`, { method: "PUT", json: scoring }),
     // Scores are worked out when read, so reading the history again applies the new settings.
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ig-trends", "history"] }),
+  });
+}
+
+/** One Reel's analysis. Polls while it runs, then re-reads the scores it may have changed. */
+export function useReelAnalysis(workspaceId: string | null, mediaId: string) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["ig-trends", "analysis", workspaceId, mediaId],
+    queryFn: async () => {
+      const state = await apiFetch<IgReelAnalysisState>(
+        `/instagram-trends/analysis?mediaId=${encodeURIComponent(mediaId)}${workspaceId ? `&workspaceId=${workspaceId}` : ""}`,
+      );
+      if (state.latest?.status === "completed") void qc.invalidateQueries({ queryKey: ["ig-trends", "history"] });
+      return state;
+    },
+    refetchInterval: (query) => (query.state.data?.latest?.status === "processing" ? 4000 : false),
+  });
+}
+
+export function useStartReelAnalysis(workspaceId: string | null, mediaId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File | null) => {
+      const ws = workspaceId ? `workspaceId=${workspaceId}` : "";
+      if (!file) return apiFetch<IgReelAnalysisState>(`/instagram-trends/analysis?${ws}`, { method: "POST", json: { mediaId } });
+      const body = new FormData();
+      body.append("file", file);
+      return apiFetch<IgReelAnalysisState>(`/instagram-trends/analysis/upload?mediaId=${encodeURIComponent(mediaId)}&rights=confirmed&${ws}`, {
+        method: "POST",
+        body,
+      });
+    },
+    onSuccess: (state) => qc.setQueryData(["ig-trends", "analysis", workspaceId, mediaId], state),
   });
 }
