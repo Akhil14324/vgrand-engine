@@ -414,7 +414,8 @@ function NavRow({
   const pathname = usePathname();
   const cls = cn(
     "flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-sm transition-colors hover:bg-accent",
-    href && pathname.startsWith(href) && "bg-accent font-medium",
+    // "/instagram" is matched exactly, or it would also light up on Trends and Insights.
+    href && (href === "/instagram" ? pathname === href : pathname.startsWith(href)) && "bg-accent font-medium",
   );
   if (href) {
     return (

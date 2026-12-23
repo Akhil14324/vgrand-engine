@@ -26,6 +26,7 @@ import { brandRoutes } from "./routes/brands.js";
 import { brandVoiceRoutes } from "./routes/brand-voice.js";
 import { brandKitRoutes } from "./routes/brand-kit.js";
 import { guavaRoutes } from "./routes/guava.js";
+import { igTrendsRoutes } from "./routes/ig-trends.js";
 import { bcampRoutes } from "./routes/bcamp.js";
 import { growthRoutes } from "./routes/growth.js";
 import { brandGuidelinesRoutes } from "./routes/brand-guidelines.js";
@@ -160,6 +161,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(brandVoiceRoutes);
   await app.register(brandKitRoutes);
   await app.register(guavaRoutes);
+  await app.register(igTrendsRoutes);
   await app.register(bcampRoutes);
   await app.register(growthRoutes);
   await app.register(brandGuidelinesRoutes);

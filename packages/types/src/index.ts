@@ -1146,6 +1146,7 @@ export * from "./shorts-reels";
 export * from "./ig-automation";
 export * from "./whatsapp";
 export * from "./ig-insights";
+export * from "./ig-trends";
 export * from "./carousel";
 export * from "./crm";
 export * from "./agent-memory";
