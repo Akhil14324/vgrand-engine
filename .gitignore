@@ -31,3 +31,6 @@ coverage/
 # scratch test scripts
 *.tmp.mjs
 *.tmp.ts
+
+# Instagram Trends verification reports are never committed
+tools/ig-trends-verification/output/
