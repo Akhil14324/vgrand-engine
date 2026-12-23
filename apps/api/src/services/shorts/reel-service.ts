@@ -10,6 +10,7 @@ import {
   estimateReelCost,
   REEL_BUSY_STATUSES,
   REEL_COST_RATES,
+  type ReelLanguage,
   type ReelCostEntry,
   reelStepProgress,
   REEL_TEMPLATES,
@@ -357,6 +358,32 @@ export async function createReel(userId: string, body: CreateReelRequest): Promi
   });
   for (const p of calls) await recordCost(row.id, 0, scriptCallLabel(p), REEL_COST_RATES.scriptUsd);
   return getReelDetail(userId, row.id);
+}
+
+/**
+ * A reel from text someone already wrote and approved (Instagram Trends). No AI call:
+ * it waits at "script ready" until its owner presses Generate.
+ */
+export async function createReelFromScript(
+  userId: string,
+  input: { brandId: string; topic: string; language: ReelLanguage; durationSec: number; script: ReelStudioScript; settings: Partial<ReelSettings> },
+): Promise<string> {
+  await loadBrandBundle(userId, input.brandId, null);
+  const row = await prisma.shortsReel.create({
+    data: {
+      userId,
+      mode: "brand",
+      brandId: input.brandId,
+      topic: input.topic,
+      title: input.script.title,
+      language: input.language,
+      durationSec: input.durationSec,
+      script: input.script as unknown as Prisma.InputJsonValue,
+      settings: reelSettingsSchema.parse({ ...defaultReelSettings(), ...input.settings }) as unknown as Prisma.InputJsonValue,
+      status: "script_ready",
+    },
+  });
+  return row.id;
 }
 
 function placeholderTitle(topic: string, brandName: string | null): string {

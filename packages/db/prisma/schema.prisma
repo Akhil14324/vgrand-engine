@@ -2947,3 +2947,28 @@ model IgIdeaRun {
   @@index([scopeKey, brandId, createdAt])
   @@index([scopeKey, createdAt])
 }
+
+/// An approved Reel idea sent to production: an editable copy of its text and, once made,
+/// the reel, carousel or shooting guide. One per idea and format, so it is never paid for twice by accident.
+model IgProduction {
+  id             String    @id @default(uuid())
+  scopeKey       String
+  brandId        String
+  userId         String
+  ideaId         String
+  format         String
+  language       String    @default("en")
+  brief          Json
+  evidence       Json
+  projectId      String?
+  /// Set while the owner's project is being made, and kept once it exists.
+  startedById    String?
+  startedAt      DateTime?
+  /// Shooting guides are finished offline, so someone marks them.
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([ideaId, format])
+  @@index([scopeKey, brandId])
+}

@@ -5,12 +5,15 @@ import {
   igIdeaBatchSchema,
   igIdeaRegenerateSchema,
   igIdeaUpdateSchema,
+  igProductionCreateSchema,
+  igProductionUpdateSchema,
   igTrendScoringSchema,
 } from "@catgpt/types";
 import { z } from "zod";
 import { HttpError, parseBody } from "../lib/errors.js";
 import { findWorkspaceForUser } from "../lib/workspace-access.js";
 import { getIdeas, startIdeaBatch, startIdeaRegenerate, startIdeaScript, updateIdea } from "../services/ig-ideas.js";
+import { completeProduction, createProduction, createProject, updateProduction } from "../services/ig-production.js";
 import { getReelAnalysis, saveUpload, startReelAnalysis } from "../services/ig-reel-analysis.js";
 import { getInstagramTrendsHistory, saveInstagramTrendScoring } from "../services/ig-trends-history.js";
 import { getInstagramTrendAudio, getInstagramTrends } from "../services/ig-trends.js";
@@ -112,6 +115,32 @@ export async function igTrendsRoutes(app: FastifyInstance) {
     const { id } = parseBody(idParam, req.params);
     const body = parseBody(igIdeaUpdateSchema, req.body);
     return updateIdea(req.userId, await owner(req.userId, req.query), id, body);
+  });
+
+  // Production drafts copy approved text and cost nothing, so the team edits them.
+  // Making the project, which leads to paid work, is the owner's.
+  app.post("/instagram-trends/productions", async (req) => {
+    const body = parseBody(igProductionCreateSchema, req.body);
+    return createProduction(req.userId, await scope(req.userId, req.query), body.ideaId, body.format);
+  });
+
+  app.patch("/instagram-trends/productions/:id", async (req) => {
+    const { id } = parseBody(idParam, req.params);
+    const body = parseBody(igProductionUpdateSchema, req.body);
+    await updateProduction(req.userId, await scope(req.userId, req.query), id, body.brief, body.base);
+    return { ok: true };
+  });
+
+  app.post("/instagram-trends/productions/:id/project", paid, async (req) => {
+    const { id } = parseBody(idParam, req.params);
+    await createProject(req.userId, await owner(req.userId, req.query), id);
+    return { ok: true };
+  });
+
+  app.post("/instagram-trends/productions/:id/complete", async (req) => {
+    const { id } = parseBody(idParam, req.params);
+    await completeProduction(req.userId, await scope(req.userId, req.query), id);
+    return { ok: true };
   });
 
   app.get("/instagram-trends/audio", async (req) => getInstagramTrendAudio(req.userId, await scope(req.userId, req.query)));

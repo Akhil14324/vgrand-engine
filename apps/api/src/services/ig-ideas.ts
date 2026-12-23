@@ -15,6 +15,7 @@ import {
   type IgIdeasState,
   type IgIdeaStatus,
   type IgIdeaUpdate,
+  type IgProductionDto,
 } from "@catgpt/types";
 import { env } from "../env.js";
 import { findAccessibleBrand } from "../lib/brand.js";
@@ -36,6 +37,7 @@ import {
   SECTION_SYSTEM,
   type EvidencePack,
 } from "./ig-ideas-logic.js";
+import { listProductions } from "./ig-production.js";
 import { usdCost } from "./ig-reel-analysis-logic.js";
 import { getInstagramTrendsHistory } from "./ig-trends-history.js";
 import { getInstagramTrendAudio } from "./ig-trends.js";
@@ -189,7 +191,8 @@ export async function updateIdea(userId: string, workspaceId: string | null, ide
   return toDto(await prisma.igReelIdea.update({ where: { id: idea.id }, data }));
 }
 
-const toDto = (row: IgReelIdea): IgIdeaDto => ({
+const toDto = (row: IgReelIdea, productions: IgProductionDto[] = []): IgIdeaDto => ({
+  productions,
   id: row.id,
   status: row.status as IgIdeaStatus,
   language: row.language as IgIdeaLanguage,
@@ -206,6 +209,7 @@ export async function getIdeas(userId: string, workspaceId: string | null, brand
   const brand = await brandFor(userId, workspaceId, brandId);
   const scopeKey = setupScopeKey(userId, workspaceId);
   await expireStale(scopeKey);
+  const productions = await listProductions(userId, workspaceId, brandId);
   const [ideas, runs, spent, profile, brandCount] = await Promise.all([
     prisma.igReelIdea.findMany({ where: { scopeKey, brandId }, orderBy: { createdAt: "desc" }, take: 100 }),
     prisma.igIdeaRun.findMany({ where: { scopeKey, brandId }, orderBy: { createdAt: "desc" }, take: 20 }),
@@ -236,7 +240,7 @@ export async function getIdeas(userId: string, workspaceId: string | null, brand
     opportunities: pack?.opportunities ?? [],
     evidence: pack?.items ?? [],
     notes,
-    ideas: ideas.map(toDto),
+    ideas: ideas.map((i) => toDto(i, productions.filter((p) => p.ideaId === i.id))),
     running: running ? { kind: running.kind as Kind, ideaId: running.ideaId } : null,
     lastRun: latest && latest.status !== "processing" ? { status: latest.status as "completed" | "failed", message: latest.message } : null,
     estimate: { batchUsd: estimate("batch"), scriptUsd: estimate("script"), sectionUsd: estimate("section") },
