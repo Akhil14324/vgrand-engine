@@ -2091,6 +2091,21 @@ model IgTrendSnapshot {
   @@index([scopeKey, handle, takenOn])
 }
 
+/// Instagram Trends: one row per account per day, so follower history doesn't depend on an account having Reels.
+/// Written only when the account was actually read; null = Instagram did not return it.
+model IgTrendAccountSnapshot {
+  id         String   @id @default(uuid())
+  scopeKey   String
+  handle     String
+  own        Boolean
+  takenOn    DateTime @db.Date
+  followers  Int?
+  mediaCount Int?
+  takenAt    DateTime @default(now())
+
+  @@unique([scopeKey, handle, takenOn])
+}
+
 /// A trackable WhatsApp link for one reel, post, ad or QR code. Leads whose first message carries the code are credited to it.
 model TrackingLink {
   id        String   @id @default(uuid())

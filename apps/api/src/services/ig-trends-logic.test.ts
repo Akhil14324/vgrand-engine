@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sortTrendReels, type IgTrendReel } from "@catgpt/types";
-import { accountRow, followerChange, parseAudio, parseRival, rivalFields, withVsUsual } from "./ig-trends-logic.js";
+import { accountRow, followerChange, parseAudio, parseRival, rivalFields } from "./ig-trends-logic.js";
 
 const reel = (over: Partial<IgTrendReel>): IgTrendReel => ({
   mediaId: "1",
@@ -42,14 +42,6 @@ describe("Instagram Trends rules", () => {
     expect(r.mediaCount).toBeNull();
     expect(r.reels).toHaveLength(1);
     expect(r.reels[0]).toMatchObject({ views: 50, comments: 2, likes: null });
-  });
-
-  it("shows 'above usual' only with five Reels with views", () => {
-    const four = [10, 20, 30, 40].map((views) => reel({ views }));
-    expect(withVsUsual(four).every((r) => r.vsUsual === null)).toBe(true);
-    const five = withVsUsual([...four, reel({ views: 90 }), reel({})]);
-    expect(five[4]!.vsUsual).toBe(3);
-    expect(five[5]!.vsUsual).toBeNull();
   });
 
   it("never turns a hidden number into zero", () => {

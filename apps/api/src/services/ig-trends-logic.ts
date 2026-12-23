@@ -1,4 +1,4 @@
-import { IG_TRENDS_MIN_SAMPLE, type IgTrendAccount, type IgTrendAudio, type IgTrendReel } from "@catgpt/types";
+import { type IgTrendAccount, type IgTrendAudio, type IgTrendReel } from "@catgpt/types";
 import { IG_MEDIA_FIELDS, IG_PROFILE_FIELDS, isReel, median, toIgMedia } from "./guava-content-logic.js";
 
 /** Pure rules for Instagram Trends (no network, no DB). A missing number stays null. */
@@ -10,12 +10,18 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 
 /** A rival's profile and Reels out of a business_discovery answer. */
-export function parseRival(json: unknown, handle: string): { followers: number | null; mediaCount: number | null; reels: IgTrendReel[] } {
+export function parseRival(
+  json: unknown,
+  handle: string,
+): { followers: number | null; mediaCount: number | null; reels: IgTrendReel[]; captions: [string, string][] } {
+  /** Full captions, kept for topic reading; the page only gets the first 300 characters. */
+  const captions: [string, string][] = [];
   const bd = ((json as { business_discovery?: Record<string, unknown> } | null)?.business_discovery ?? {}) as Record<string, unknown>;
   const data = ((bd.media as { data?: unknown[] } | undefined)?.data ?? []) as unknown[];
   const reels = data.flatMap((raw): IgTrendReel[] => {
     const m = toIgMedia(raw);
     if (!m || !isReel(m)) return [];
+    captions.push([m.id, m.caption]);
     return [
       {
         mediaId: m.id,
@@ -32,20 +38,10 @@ export function parseRival(json: unknown, handle: string): { followers: number |
       },
     ];
   });
-  return { followers: num(bd.followers_count), mediaCount: num(bd.media_count), reels };
+  return { followers: num(bd.followers_count), mediaCount: num(bd.media_count), reels, captions };
 }
 
 const known = (xs: (number | null)[]) => xs.filter((x): x is number => x !== null);
-
-/** Adds "above usual": views over the median views of the same account's Reels. */
-export function withVsUsual(reels: IgTrendReel[]): IgTrendReel[] {
-  const views = known(reels.map((r) => r.views));
-  const usual = views.length >= IG_TRENDS_MIN_SAMPLE ? median(views) : null;
-  return reels.map((r) => ({
-    ...r,
-    vsUsual: usual && r.views !== null ? Math.round((r.views / usual) * 10) / 10 : null,
-  }));
-}
 
 export function reelsPerWeek(reels: { postedAt: string | null }[]): number | null {
   const times = reels.map((r) => (r.postedAt ? Date.parse(r.postedAt) : NaN)).filter(Number.isFinite);

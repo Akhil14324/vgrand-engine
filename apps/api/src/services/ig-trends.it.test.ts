@@ -12,7 +12,7 @@ const d = RUN ? describe : describe.skip;
 
 type Mode = { insights?: "denied"; rivals?: "denied" | "rate_limited"; audio?: "denied" | "unknown_path" };
 let mode: Mode = {};
-const followers = 1000;
+let followers: number | undefined = 1000;
 const calls: string[] = [];
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const denied = () => reply({ error: { message: "(#10) Application does not have permission for this action", code: 10 } }, 403);
@@ -36,7 +36,10 @@ function meta(input: unknown): Response {
     const reel = { id: `${handle}-1`, media_product_type: "REELS", view_count: 10, like_count: 2, comments_count: 1, timestamp: new Date().toISOString() };
     return reply({ business_discovery: { followers_count: followers, media_count: 3, media: { data: [reel] } } });
   }
-  if (path.endsWith("/media")) return reply({ data: [{ id: "own-1", media_product_type: "REELS", timestamp: new Date().toISOString() }] });
+  if (path.endsWith("/media")) {
+    const caption = `${"long ".repeat(80)}#AtTheEnd`;
+    return reply({ data: [{ id: "own-1", media_product_type: "REELS", caption, timestamp: new Date().toISOString() }] });
+  }
   if (path.endsWith("/insights")) return mode.insights === "denied" ? denied() : reply({ data: [{ name: "views", total_value: { value: 5 } }] });
   return reply({ username: "own", followers_count: followers });
 }
@@ -47,6 +50,7 @@ d("Instagram Trends (real database, mocked Meta)", () => {
   let trends: typeof import("./ig-trends.js");
   let setup: typeof import("./guava-content.js");
   let accountId = "";
+  let history: typeof import("./ig-trends-history.js");
   const save = (competitors: string[]) => setup.saveInstagramSetup(userId, { workspaceId: null, accountId, competitors });
   const rows = () => prisma.igTrendSnapshot.findMany({ where: { scopeKey } });
 
@@ -54,6 +58,7 @@ d("Instagram Trends (real database, mocked Meta)", () => {
     if (!/@(127\.0\.0\.1|localhost)[:/]/.test(process.env.DATABASE_URL ?? "")) throw new Error("local throwaway database only");
     vi.stubGlobal("fetch", async (input: unknown) => meta(input));
     trends = await import("./ig-trends.js");
+    history = await import("./ig-trends-history.js");
     setup = await import("./guava-content.js");
     const { encryptToken } = await import("../lib/social-crypto.js");
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.test` } });
@@ -66,6 +71,7 @@ d("Instagram Trends (real database, mocked Meta)", () => {
   afterAll(async () => {
     vi.unstubAllGlobals();
     await prisma.igTrendSnapshot.deleteMany({ where: { scopeKey } });
+    await prisma.igTrendAccountSnapshot.deleteMany({ where: { scopeKey } });
     await prisma.instagramSetup.deleteMany({ where: { scopeKey } });
     await prisma.user.delete({ where: { id: userId } });
   });
@@ -105,11 +111,32 @@ d("Instagram Trends (real database, mocked Meta)", () => {
     await save(["rival_a"]);
   });
 
+  it("keeps the latest reading of the day and never blanks a stored number", async () => {
+    followers = 1200;
+    await trends.getInstagramTrends(userId, null, { refresh: true });
+    const read = () => prisma.igTrendAccountSnapshot.findMany({ where: { scopeKey, handle: "rival_a" } });
+    expect(await read()).toMatchObject([{ followers: 1200 }]);
+    followers = undefined;
+    await trends.getInstagramTrends(userId, null, { refresh: true });
+    expect(await read()).toMatchObject([{ followers: 1200 }]);
+    followers = 1000;
+    await trends.getInstagramTrends(userId, null, { refresh: true });
+    expect((await rows()).find((r) => r.mediaId === "own-1")!.caption).toContain("#AtTheEnd");
+  });
+
   it("shows a follower change once an earlier day is stored", async () => {
-    const [today] = (await rows()).filter((r) => r.mediaId === "rival_a-1");
-    await prisma.igTrendSnapshot.create({ data: { ...today!, id: randomUUID(), takenOn: new Date(today!.takenOn.getTime() - 3 * 86_400_000), followers: 900 } });
+    const [today] = await prisma.igTrendAccountSnapshot.findMany({ where: { scopeKey, handle: "rival_a" } });
+    await prisma.igTrendAccountSnapshot.create({ data: { ...today!, id: randomUUID(), takenOn: new Date(today!.takenOn.getTime() - 7 * 86_400_000), followers: 900 } });
     const dto = await trends.getInstagramTrends(userId, null, { refresh: true });
     expect(dto.accounts.find((a) => a.handle === "rival_a")!.followerChange).toBe(100);
+    const before = calls.length;
+    const past = await history.getInstagramTrendsHistory(userId, null, 30);
+    expect(calls.length).toBe(before);
+    const rival = past.accounts.find((a) => a.handle === "rival_a")!;
+    expect(rival.growth[0]).toMatchObject({ days: 7, change: 100, pct: 11.11 });
+    expect(rival.growth[1]).toMatchObject({ days: 14, change: null, haveDays: 7 });
+    expect(past.lastCollectedAt).not.toBeNull();
+    expect(past.topicsNote).toMatch(/Insufficient historical data/);
   });
 
   it("explains a Meta rate limit and keeps the own account", async () => {
@@ -148,6 +175,7 @@ d("Instagram Trends (real database, mocked Meta)", () => {
     const after = await rows();
     expect(after.some((r) => r.takenOn.getTime() < Date.now() - 91 * 86_400_000)).toBe(false);
     expect(after.some((r) => r.takenOn.getTime() > Date.now() - 86_400_000)).toBe(true);
+    expect((result as { deferUntil: Date }).deferUntil.getUTCHours()).toBe(18);
   });
 
   it("routes need a login, check the workspace and limit manual refresh to 3 a minute", async () => {
@@ -158,6 +186,9 @@ d("Instagram Trends (real database, mocked Meta)", () => {
     const token = `${body}.${createHmac("sha256", process.env.SUPABASE_JWT_SECRET!).update(body).digest("base64url")}`;
     const headers = { authorization: `Bearer ${token}` };
     expect((await app.inject({ url: "/instagram-trends" })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/instagram-trends/history" })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/instagram-trends/history?days=7", headers })).statusCode).toBe(200);
+    expect((await app.inject({ url: "/instagram-trends/history?days=8", headers })).statusCode).toBe(400);
     expect((await app.inject({ url: `/instagram-trends?workspaceId=${randomUUID()}`, headers })).statusCode).toBe(404);
     const codes: number[] = [];
     for (let i = 0; i < 4; i++) codes.push((await app.inject({ method: "POST", url: "/instagram-trends/refresh", headers })).statusCode);

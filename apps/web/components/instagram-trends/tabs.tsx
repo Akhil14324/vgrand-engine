@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { sortTrendReels, type IgTrendAccount, type IgTrendAudio, type IgTrendReelSort, type IgTrendsDto } from "@catgpt/types";
+import { sortTrendReels, type IgTrendAccount, type IgTrendAudio, type IgTrendReelSort, type IgTrendsDto, type IgTrendsHistoryDto } from "@catgpt/types";
 import { fmtDate } from "@/components/guava-report";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useInstagramTrendAudio } from "@/lib/ig-trends-hooks";
+import { AccountCharts, GrowthTable } from "./history";
 import { Notice, ReelList, SetupLink, StatusNotice, Value } from "./parts";
 
 const AccountErrors = ({ accounts }: { accounts: IgTrendAccount[] }) => (
@@ -97,7 +98,9 @@ function AccountsTable({ accounts, full }: { accounts: IgTrendAccount[]; full?: 
 const EXPLAIN =
   "Engagement is the median of likes plus comments per follower. Your sample is your latest Reels; a rival's is the Reels among its latest 30 posts. Rival shares, saves and reach are not offered by Instagram.";
 
-export function OverviewTab({ d }: { d: IgTrendsDto }) {
+type Props = { d: IgTrendsDto; history?: IgTrendsHistoryDto };
+
+export function OverviewTab({ d, history }: Props) {
   const own = d.accounts.find((a) => a.own);
   const cutoff = Date.now() - 30 * 86_400_000;
   const top = sortTrendReels(
@@ -137,6 +140,17 @@ export function OverviewTab({ d }: { d: IgTrendsDto }) {
           <AccountsTable accounts={d.accounts} />
         </CardContent>
       </Card>
+      {history && <GrowthTable history={history} only={history.days >= 30 ? 30 : history.days} />}
+      {history && (
+        <div className="space-y-2">
+          <h2 className="font-medium">Gaining traction</h2>
+          {history.reels.some((r) => r.gaining) ? (
+            <ReelList reels={d.reels.filter((r) => history.reels.some((h) => h.gaining && h.mediaId === r.mediaId))} history={history.reels} />
+          ) : (
+            <Notice>No Reel is speeding up right now. A Reel needs readings on 3 days before this can be judged.</Notice>
+          )}
+        </div>
+      )}
       <div className="space-y-2">
         <h2 className="font-medium">Top Reels of the last 30 days, by views</h2>
         {top.length ? <ReelList reels={top} /> : <Notice>No Reels with a view count in the last 30 days.</Notice>}
@@ -145,7 +159,7 @@ export function OverviewTab({ d }: { d: IgTrendsDto }) {
   );
 }
 
-export function CompetitorsTab({ d }: { d: IgTrendsDto }) {
+export function CompetitorsTab({ d, history }: Props) {
   if (!d.competitorsConfigured) {
     return (
       <Notice>
@@ -160,15 +174,19 @@ export function CompetitorsTab({ d }: { d: IgTrendsDto }) {
         <AccountsTable accounts={d.accounts} full />
         <p className="mt-2 text-xs text-muted-foreground">{EXPLAIN}</p>
       </Card>
+      {history && <GrowthTable history={history} />}
+      {history && <AccountCharts history={history} />}
     </div>
   );
 }
 
-export function ReelsTab({ d }: { d: IgTrendsDto }) {
+export function ReelsTab({ d, history }: Props) {
   const [sort, setSort] = useState<IgTrendReelSort>("views");
   const [who, setWho] = useState("rivals");
+  const [only, setOnly] = useState("all");
+  const picked = new Set((history?.reels ?? []).filter((r) => (only === "gaining" ? r.gaining : r.unusual)).map((r) => r.mediaId));
   const shown = sortTrendReels(
-    d.reels.filter((r) => (who === "rivals" ? !r.own : who === "all" || r.handle === who)),
+    d.reels.filter((r) => (who === "rivals" ? !r.own : who === "all" || r.handle === who) && (only === "all" || picked.has(r.mediaId))),
     sort,
   ).slice(0, 30);
   return (
@@ -190,9 +208,20 @@ export function ReelsTab({ d }: { d: IgTrendsDto }) {
           <option value="likes">Most likes</option>
           <option value="comments">Most comments</option>
         </Select>
+        <Select aria-label="Show" value={only} onChange={(e) => setOnly(e.target.value)} className="w-auto" disabled={!history}>
+          <option value="all">All Reels</option>
+          <option value="gaining">Gaining traction</option>
+          <option value="unusual">Unusually high</option>
+        </Select>
       </div>
       {shown.length ? (
-        <ReelList reels={shown} />
+        <ReelList reels={shown} history={history?.reels} />
+      ) : only !== "all" ? (
+        <Notice>
+          {only === "gaining"
+            ? "No Reel is speeding up right now. A Reel needs readings on 3 days before this can be judged."
+            : "No Reel is at 3× its account's typical views. Typical needs 5 Reels at least a week old."}
+        </Notice>
       ) : (
         <Notice>
           No Reels to show. {!d.competitorsConfigured && <SetupLink>Add rival accounts on the Instagram page</SetupLink>}
