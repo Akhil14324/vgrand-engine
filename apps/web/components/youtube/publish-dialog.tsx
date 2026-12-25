@@ -6,7 +6,7 @@
  * Publish Now, Schedule (manual time + zone, or AI Smart Scheduling) or Save
  * as Draft. Also used to quick-edit an existing item.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, ImagePlus, Loader2, Send, Sparkles, Upload, Youtube } from "lucide-react";
 import {
   checkYoutubeMeta,
@@ -32,6 +32,7 @@ import {
   browserZone,
   formatInZone,
   useConnectYoutube,
+  useMetadataDraft,
   useCreateYoutubeUpload,
   useSuggestTimes,
   useUpdateYoutubeUpload,
@@ -106,6 +107,10 @@ export function PublishDialog({
   const fileUpload = useYoutubeFileUpload();
   const create = useCreateYoutubeUpload();
   const update = useUpdateYoutubeUpload();
+  const draft = useMetadataDraft();
+  // Description and tags the user has typed (or that came with the video) are never overwritten by auto-fill.
+  const touched = useRef({ description: false, tags: false });
+  const draftedFor = useRef("");
   const suggest = useSuggestTimes(channelId || null, upload?.id, open && (mode === "smart" || mode === "manual"));
 
   // Reset the form whenever the dialog opens.
@@ -117,6 +122,9 @@ export function PublishDialog({
     setTitle(u?.title ?? d?.title?.slice(0, 100) ?? "");
     setDescription(u?.description ?? d?.description ?? "");
     setTagText((u?.tags ?? d?.tags ?? []).join(", "));
+    touched.current = { description: !!(u?.description ?? d?.description), tags: !!(u?.tags?.length ?? d?.tags?.length) };
+    draftedFor.current = "";
+    draft.reset();
     setCategoryId(u?.categoryId ?? "22");
     setPrivacy(u?.privacy ?? "public");
     setPlaylistIds(u?.playlistIds ?? []);
@@ -154,6 +162,32 @@ export function PublishDialog({
   }, [channel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tags = useMemo(() => cleanTags(tagText.split(",")), [tagText]);
+
+  const cleanTitle = title.trim();
+  const editing0 = !!upload;
+  function writeDraft(force: boolean) {
+    const key = `${kind}|${channelId}|${cleanTitle}`;
+    draftedFor.current = key;
+    draft.mutate(
+      { title: cleanTitle, kind, channelId: channelId || undefined },
+      {
+        onSuccess: (r) => {
+          if (draftedFor.current !== key) return; // the title changed while it was being written
+          if (force || !touched.current.description) setDescription(r.description);
+          if (force || !touched.current.tags) setTagText(r.tags.join(", "));
+        },
+      },
+    );
+  }
+  // Once the title stops changing, write the description and tags (only into fields still untouched).
+  useEffect(() => {
+    if (!open || editing0 || cleanTitle.length < 8) return;
+    if (touched.current.description && touched.current.tags) return;
+    if (`${kind}|${channelId}|${cleanTitle}` === draftedFor.current) return;
+    const t = setTimeout(() => writeDraft(false), 1200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editing0, cleanTitle, kind, channelId]);
   const media = upload
     ? { durationSec: upload.durationSec, width: upload.width, height: upload.height }
     : videoFile ?? { durationSec: source?.durationSec ?? null, width: source?.width ?? null, height: source?.height ?? null };
@@ -304,11 +338,25 @@ export function PublishDialog({
               <Field label={`Title (${title.length}/100)`}>
                 <Input value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="What is this video about?" />
               </Field>
+              {!editing && (
+                <div className="-mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                  {draft.isPending ? (
+                    <><Loader2 className="h-3 w-3 animate-spin" /> Writing description and tags…</>
+                  ) : draft.isError ? (
+                    <span>Could not auto-fill: {draft.error instanceof Error ? draft.error.message : "try again"}. You can type them yourself.</span>
+                  ) : (
+                    <span>Description and tags fill in automatically from your title. You can edit them.</span>
+                  )}
+                  <Button type="button" size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs" disabled={cleanTitle.length < 3 || draft.isPending} onClick={() => writeDraft(true)}>
+                    <Sparkles className="mr-1 h-3 w-3" /> Write again
+                  </Button>
+                </div>
+              )}
               <Field label={`Description (${description.length}/5000)`}>
-                <Textarea value={description} rows={4} maxLength={5000} onChange={(e) => setDescription(e.target.value)} />
+                <Textarea value={description} rows={4} maxLength={5000} onChange={(e) => { touched.current.description = true; setDescription(e.target.value); }} />
               </Field>
               <Field label={`Tags, comma separated (${tagsLength(tags)}/500)`}>
-                <Input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="real estate, hyderabad, 3bhk" />
+                <Input value={tagText} onChange={(e) => { touched.current.tags = true; setTagText(e.target.value); }} placeholder="real estate, hyderabad, 3bhk" />
               </Field>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Category">

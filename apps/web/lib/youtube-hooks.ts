@@ -8,6 +8,8 @@ import type {
   ContentCheckDto,
   ContentCheckSourceRequest,
   YoutubeBrandDto,
+  YoutubeMetadataDraftDto,
+  YoutubeMetadataDraftRequest,
   YoutubeBulkSettingsRequest,
   YoutubeBulkSettingsResult,
   YoutubeChannelSettingsPatch,
@@ -283,3 +285,7 @@ export const useYoutubeBrand = (target: { ref?: string; channelId?: string } | n
 /** Check a video already on the server (an uploaded YouTube file or a reel CatGPT made). */
 export const useContentCheckSource = () =>
   useMutation({ mutationFn: (b: ContentCheckSourceRequest) => apiFetch<ContentCheckDto>("/youtube/content-check/source", { method: "POST", json: b }) });
+
+/** Description and tags written from the title typed in the publish dialog. */
+export const useMetadataDraft = () =>
+  useMutation({ mutationFn: (b: YoutubeMetadataDraftRequest) => apiFetch<YoutubeMetadataDraftDto>("/youtube/metadata-draft", { method: "POST", json: b }) });

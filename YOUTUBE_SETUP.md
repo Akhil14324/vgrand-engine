@@ -92,3 +92,9 @@ Tab **Content checker** on `/youtube`. Upload a finished MP4/MOV (3 seconds to 3
 Also runs **automatically in the Upload video dialog**: as soon as a video file is chosen, or when a reel made by CatGPT is sent to YouTube, it is checked and the verdict shows before scheduling (advice only: publishing is never blocked). The niche is pre-filled from the channel's categories. When a channel is selected the result also has **What is wrong with the channel** (the Brand analyzer's weakest areas and top fixes).
 
 - Endpoint for videos already on the server: `POST /youtube/content-check/source` with `{ platform, niche, channelId?, source: { type: "file", fileId } | { type: "reel", reelId } }`.
+
+## 8. Auto-written description and tags
+
+In **Upload video**, once the title has been typed (8+ characters) and left alone for a moment, the **description** and **tags** are written automatically from it, in the title's language (Telugu, English or Telugu in English letters), using the channel's name and categories. Fields the user already typed in, or that came with the video, are never overwritten; **Write again** replaces both on request. Needs `GOOGLE_AI_API_KEY`; without it the dialog says auto-fill is unavailable and everything can still be typed by hand.
+
+- Endpoint: `POST /youtube/metadata-draft` with `{ title, kind, channelId? }` returns `{ description, tags }` (60 per hour per user). Nothing is stored.

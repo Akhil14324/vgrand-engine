@@ -16,6 +16,7 @@ import {
   contentCheckSourceSchema,
   VIDEO_MIME_TYPES,
   youtubeBrandQuerySchema,
+  youtubeMetadataDraftSchema,
   youtubeDiscoverQuerySchema,
   youtubeInsightsQuerySchema,
   youtubeUploadListQuerySchema,
@@ -24,6 +25,7 @@ import {
 import { env } from "../env.js";
 import { badRequest, HttpError, parseBody } from "../lib/errors.js";
 import { checkStoredVideo, runContentCheck } from "../services/youtube/content-check.js";
+import { draftMetadata } from "../services/youtube/metadata-draft.js";
 import { storageRoot, verifyFileSignature, insideStorage } from "../services/shorts/storage.js";
 import { getChannelForUser, disconnectChannel, listChannels, listPlaylists, recentVideos, refreshChannelNow, updateChannelSettings } from "../services/youtube/channels.js";
 import { MAX_THUMB_BYTES, MAX_VIDEO_BYTES, storeReceivedFile } from "../services/youtube/files.js";
@@ -142,6 +144,9 @@ export async function youtubeRoutes(app: FastifyInstance) {
     if (file.file.truncated) throw badRequest(`File is larger than ${env.MAX_VIDEO_UPLOAD_MB} MB`);
     return runContentCheck(req.userId, buffer, file.mimetype, fields);
   });
+
+  /** Description and tags written from the title typed in the publish dialog. */
+  app.post("/youtube/metadata-draft", { config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => draftMetadata(req.userId, parseBody(youtubeMetadataDraftSchema, req.body)));
 
   /** The same check for a video already on the server: an uploaded YouTube file or a reel CatGPT made. */
   app.post("/youtube/content-check/source", { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req) => checkStoredVideo(req.userId, parseBody(contentCheckSourceSchema, req.body)));

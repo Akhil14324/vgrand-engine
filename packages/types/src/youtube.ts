@@ -1123,3 +1123,19 @@ export interface ContentCheckDto {
   /** Set when a connected channel was given and could be read; null otherwise. */
   channelDiagnosis: ContentChannelDiagnosis | null;
 }
+
+// ---- Auto-written description and tags (Publish to YouTube) -----------------
+
+/** What the publish dialog sends once a title is typed. */
+export const youtubeMetadataDraftSchema = z.object({
+  title: z.string().trim().min(3).max(100),
+  kind: z.enum(YT_KINDS),
+  /** A connected channel: its name and categories shape the wording. */
+  channelId: z.string().uuid().optional(),
+});
+export type YoutubeMetadataDraftRequest = z.infer<typeof youtubeMetadataDraftSchema>;
+
+export interface YoutubeMetadataDraftDto {
+  description: string;
+  tags: string[];
+}
