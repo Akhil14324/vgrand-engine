@@ -120,7 +120,7 @@ export async function socialRoutes(app: FastifyInstance) {
       const { id } = parseBody(idParams, req.params);
       const body = parseBody(socialPreviewRequestSchema, req.body);
       const generation = await loadGenerationForSocial(req.userId, id);
-      return generateSocialPreviews(req.userId, generation, body.platforms);
+      return generateSocialPreviews(req.userId, generation, body.platforms, body.title);
     },
   );
 

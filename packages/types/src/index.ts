@@ -965,6 +965,8 @@ export type SocialPreviewsDto = SocialPreview;
 
 export const socialPreviewRequestSchema = z.object({
   platforms: z.array(socialPlatformSchema).min(1).max(4),
+  /** What the post is about, typed by the user; the copy is then written from it. */
+  title: z.string().trim().max(150).optional(),
 });
 export type SocialPreviewRequest = z.infer<typeof socialPreviewRequestSchema>;
 

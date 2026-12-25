@@ -58,6 +58,7 @@ export async function generateSocialPreviews(
   userId: string,
   source: PreviewSource,
   platforms: SocialPlatform[],
+  title?: string,
 ): Promise<SocialPreviewsDto> {
   const wanted = [...new Set(platforms)];
 
@@ -66,7 +67,9 @@ export async function generateSocialPreviews(
     typeof meta.brandId === "string" ? await loadBrandContext(meta.brandId, userId) : null;
 
   const isVideo = source.kind === "video";
+  const topic = title ? clip(title, 150) : "";
   const context = [
+    topic ? `Title typed by the user (what this post is about; the copy must be about this): ${topic}` : null,
     isVideo
       ? `Video (a short Reel; all we know is its file name): ${clip(source.prompt, 300)}`
       : `Image idea (the user's prompt): ${clip(source.prompt, 1200)}`,
@@ -85,7 +88,7 @@ export async function generateSocialPreviews(
       : `You write social media copy to accompany an AI-generated image. `) +
     `Reply with ONE JSON object containing exactly these keys and nothing else:\n` +
     `{ ${wanted.map((p) => SHAPES[p]).join(", ")} }\n` +
-    `Rules: match the brand's voice when brand context is given; ` +
+    `Rules: ${topic ? `the user's typed title is the topic: write every caption, description and tag from it, in the title's own language, and for YouTube use the title itself as the title (tidied, max 90 chars); ` : ""}match the brand's voice when brand context is given; ` +
     `only state facts, offers, phone numbers or websites that appear in the context - never invent any. ` +
     `Language: if the brand or the idea is Telugu / Andhra Pradesh related, write the greeting and message in Telugu first, then repeat the same message in English beneath it (a clear bilingual mix). Otherwise write in the language of the image idea. ` +
     PREVIEW_CAPTION_STYLE;

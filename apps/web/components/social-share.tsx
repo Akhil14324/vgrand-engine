@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CalendarClock,
@@ -527,14 +527,51 @@ function SocialShareBody({
       return next;
     });
 
+  // What the post is about. Once typed, captions, hashtags and descriptions are written from it.
+  const [title, setTitle] = useState("");
+  const cleanTitle = title.trim();
+  // The copy as it was last generated, to tell later which drafts the user has edited.
+  const generatedCopy = useRef<Record<string, string>>({});
+  const copyKey = useRef("");
+
+  const runPreview = (platforms: typeof neededPlatforms, key: string) => {
+    copyKey.current = key;
+    preview.mutate(
+      { platforms, title: cleanTitle || undefined },
+      {
+        onSuccess: (res) => {
+          if (copyKey.current !== key) return; // the title or accounts changed meanwhile
+          for (const p of platforms) if (res[p]) generatedCopy.current[p] = JSON.stringify(res[p]);
+          setDrafts((d) => ({ ...d, ...res }));
+        },
+      },
+    );
+  };
+
   const generate = () => {
     // Fill only what is missing; when everything exists this regenerates all.
     const platforms = missing.length ? missing : neededPlatforms;
-    preview.mutate(
-      { platforms },
-      { onSuccess: (res) => setDrafts((d) => ({ ...d, ...res })) },
-    );
+    runPreview(platforms, `${cleanTitle}|${neededPlatforms.join()}`);
   };
+
+  // Once the title stops changing, write the copy for the selected accounts. Drafts the user has edited are kept.
+  useEffect(() => {
+    if (cleanTitle.length < 8 || neededPlatforms.length === 0) return;
+    const key = `${cleanTitle}|${neededPlatforms.join()}`;
+    if (key === copyKey.current) return;
+    const t = setTimeout(() => {
+      const untouched = neededPlatforms.filter(
+        (p) => !drafts[p] || JSON.stringify(drafts[p]) === generatedCopy.current[p],
+      );
+      if (untouched.length === 0) {
+        copyKey.current = key;
+        return;
+      }
+      runPreview(untouched, key);
+    }, 1200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanTitle, neededPlatforms]);
 
   const [scheduling, setScheduling] = useState(!!initialWhen);
   const [when, setWhen] = useState(initialWhen ?? defaultScheduleValue());
@@ -799,6 +836,19 @@ function SocialShareBody({
           )}
         </div>
       )}
+
+      <div className="space-y-1">
+        <label className="text-xs text-muted-foreground">Title (what is this post about?)</label>
+        <Input
+          value={title}
+          maxLength={150}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="e.g. Cheesy burger melt, Ongole street food"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          Type a title and the caption, hashtags and description are written from it for the accounts you picked. You can edit them.
+        </p>
+      </div>
 
       <div className="flex items-center gap-2">
         <Button
