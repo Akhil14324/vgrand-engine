@@ -68,6 +68,20 @@ styleGuide}`. They appear in the `/` menu automatically.
 
 Prompts sent **without** a theme still generate — a generic template wraps them.
 
+## MCP connector (Claude, ChatGPT)
+
+The API serves an MCP connector at `<API_PUBLIC_URL>/mcp`. Off unless `MCP_ENABLED=true` **and**
+`MCP_ALLOWED_EMAILS` names the sign-in emails that may connect.
+
+- Sign-in is OAuth 2.1 (PKCE) with the CatGPT email and password. "Let it make changes" on that page decides
+  whether the write tools exist for the connection.
+- Named tools: `list_social_accounts`, `upload_media` (ChatGPT attachment or https link), `publish_post`,
+  `list_posts`, `manage_post`, `youtube_upload`. Everything else: `list_endpoints`, `describe_endpoint`,
+  `api_read`, `api_change`. All run through the same routes as the web app, as the signed-in person.
+- Not reachable: passwords, webhooks, OAuth callbacks, signed media links and event streams. Token, key and
+  password fields are hidden in answers. Every change is recorded in `McpAudit`.
+- Removing an email from the list closes its connections at once.
+
 ## Layout
 
 ```

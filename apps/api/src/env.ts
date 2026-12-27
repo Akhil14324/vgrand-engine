@@ -19,6 +19,11 @@ const envSchema = z.object({
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
 
   DATABASE_URL: opt(z.string().min(1)),
+
+  /** The MCP connector at /mcp (Claude, ChatGPT). Off unless "true" and MCP_ALLOWED_EMAILS names someone. */
+  MCP_ENABLED: bool,
+  /** Sign-in emails that may connect, comma separated. "*" means every account. */
+  MCP_ALLOWED_EMAILS: opt(z.string()),
   REDIS_URL: opt(z.string().min(1)),
 
   OPENAI_API_KEY: opt(z.string().min(1)),

@@ -8,6 +8,59 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+/// The MCP connector: apps that registered, one-time sign-in codes, live connections and every change made.
+/// Only hashes of codes and tokens are stored.
+model McpClient {
+  id           String     @id
+  name         String
+  redirectUris String[]
+  createdAt    DateTime   @default(now())
+  codes        McpCode[]
+  grants       McpGrant[]
+}
+
+model McpCode {
+  codeHash      String    @id
+  clientId      String
+  userId        String
+  redirectUri   String
+  codeChallenge String
+  scope         String
+  expiresAt     DateTime
+  client        McpClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+}
+
+model McpGrant {
+  id                  String    @id @default(uuid())
+  userId              String
+  clientId            String
+  scope               String
+  accessHash          String    @unique
+  accessExpiresAt     DateTime
+  refreshHash         String    @unique
+  previousRefreshHash String?
+  refreshExpiresAt    DateTime
+  createdAt           DateTime  @default(now())
+  client              McpClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([previousRefreshHash])
+}
+
+model McpAudit {
+  id         String   @id @default(uuid())
+  userId     String
+  clientName String
+  tool       String
+  method     String
+  path       String
+  request    Json?
+  status     Int
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
 model User {
   id                String            @id @default(uuid())
   email             String            @unique

@@ -9,6 +9,7 @@ import {
 } from "jose";
 import { prisma } from "@catgpt/db";
 import { env } from "../env.js";
+import { internalUserId } from "../mcp/internal.js";
 import { unauthorized } from "../lib/errors.js";
 
 declare module "fastify" {
@@ -166,6 +167,9 @@ const canVerifyLocally = () => Boolean(env.SUPABASE_URL);
  * own bucket). Anything unverifiable shares its IP's bucket.
  */
 export async function rateLimitKey(req: FastifyRequest): Promise<string> {
+  // The connector's own calls count against the person they are made for, like the web app's.
+  const own = internalUserId(req);
+  if (own) return `u:${own}`;
   const token = extractToken(req);
   if (token) {
     const hit = verifiedTokens.get(token);
@@ -188,6 +192,11 @@ export const authPlugin = fp(async (app) => {
   app.decorateRequest("userId", "");
 
   app.decorate("authenticate", async (req: FastifyRequest) => {
+    const own = internalUserId(req);
+    if (own) {
+      req.userId = own;
+      return;
+    }
     const token = extractToken(req);
     const supabase = getSupabase();
 

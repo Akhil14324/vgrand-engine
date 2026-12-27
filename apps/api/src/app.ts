@@ -59,6 +59,8 @@ import { whatsappWebhookRoutes } from "./routes/whatsapp-webhook.js";
 import { missedCallWebhookRoutes } from "./routes/missed-call-webhook.js";
 import { websiteWebhookRoutes } from "./routes/website-webhook.js";
 import { integrationRoutes } from "./routes/integrations.js";
+import { collectRoutes } from "./mcp/catalog.js";
+import { mcpRoutes } from "./mcp/index.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -70,6 +72,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     // Behind Railway's proxy req.ip would otherwise be the proxy for everyone.
     trustProxy: true,
   });
+
+  // Before any route is added, so the connector can list them all.
+  const routeCatalog = collectRoutes(app);
 
   await app.register(cors, {
     // Any origin — the web app may be served from localhost, Railway, Vercel…
@@ -199,6 +204,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(integrationRoutes);
   await app.register(creatorStripRoutes);
   await app.register(creatorStripPublicRoutes);
+  await app.register(mcpRoutes, { catalog: routeCatalog });
 
   return app;
 }
