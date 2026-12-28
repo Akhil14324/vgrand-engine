@@ -21,6 +21,7 @@ import {
   youtubeInsightsQuerySchema,
   youtubeUploadListQuerySchema,
   youtubeViralQuerySchema,
+  youtubeDailyPlanSchema,
 } from "@catgpt/types";
 import { env } from "../env.js";
 import { badRequest, HttpError, parseBody } from "../lib/errors.js";
@@ -31,6 +32,7 @@ import { getChannelForUser, disconnectChannel, listChannels, listPlaylists, rece
 import { MAX_THUMB_BYTES, MAX_VIDEO_BYTES, storeReceivedFile } from "../services/youtube/files.js";
 import { listEvents, youtubeOverview } from "../services/youtube/overview.js";
 import { brandAnalysis } from "../services/youtube/brand.js";
+import { dailyOverview, makeDailyVideoNow, removeDailyVideo, retryDailyVideo, saveDailyPlan } from "../services/youtube/daily.js";
 import { bulkUpdateSettings, channelInsights, discoverChannels, fleetInsights, viralFeed } from "../services/youtube/insights.js";
 import {
   approveUpload,
@@ -157,6 +159,26 @@ export async function youtubeRoutes(app: FastifyInstance) {
     const exclude = req.query.exclude && z.string().uuid().safeParse(req.query.exclude).success ? req.query.exclude : undefined;
     const { items, note } = await suggestTimes(c, exclude, 5);
     return { items, note };
+  });
+
+  /* ------------------------------- daily videos ----------------------------- */
+
+  app.get("/youtube/daily", async (req) => dailyOverview(req.userId));
+
+  app.put<{ Params: { id: string } }>("/youtube/daily/channels/:id", async (req) => saveDailyPlan(req.userId, parseBody(idParam, req.params).id, parseBody(youtubeDailyPlanSchema, req.body)));
+
+  app.post<{ Params: { id: string } }>("/youtube/daily/channels/:id/make", { config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req, reply) =>
+    reply.code(201).send(await makeDailyVideoNow(req.userId, parseBody(idParam, req.params).id)),
+  );
+
+  app.post<{ Params: { id: string } }>("/youtube/daily/videos/:id/retry", async (req, reply) => {
+    await retryDailyVideo(req.userId, parseBody(idParam, req.params).id);
+    return reply.code(204).send();
+  });
+
+  app.delete<{ Params: { id: string } }>("/youtube/daily/videos/:id", async (req, reply) => {
+    await removeDailyVideo(req.userId, parseBody(idParam, req.params).id);
+    return reply.code(204).send();
   });
 
   /* --------------------------------- uploads -------------------------------- */

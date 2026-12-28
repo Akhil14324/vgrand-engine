@@ -8,6 +8,7 @@
  *  yt_sync           every 6 h: channel stats, analytics, video stats, agent memory
  *  yt_maintenance    every 15 min: recovery after restarts (re-arms lost jobs)
  *  yt_autopilot      every 30 min: agent-driven publishing (autopilot.ts)
+ *  yt_daily_*        original videos per channel, ending in approval (daily.ts)
  *
  * Every handler re-reads the row and acts only from the status it expects, so
  * a duplicate or late job is a no-op.
@@ -24,6 +25,7 @@ import { recordYoutubeEvent } from "./events.js";
 import { addToPlaylists, fetchStats, fetchVideoStatus, resumableUpload, setThumbnail, UploadAbandoned, updateRemoteVideo, type UploadState } from "./remote.js";
 import { metaOf, schedulePostJob, scheduleUploadJob, transition, uploadRunAt, type UploadRow } from "./uploads.js";
 import { runAutopilot } from "./autopilot.js";
+import { registerDailyVideos } from "./daily.js";
 
 /** Extra bookkeeping kept next to the upload session in `uploadState`. */
 type PostState = UploadState & { thumbDone?: boolean; playlistsDone?: boolean; privacyFixed?: boolean; processingSince?: string };
@@ -389,6 +391,7 @@ const SINGLETONS = [
 ];
 
 export function registerYoutubePublishing(): void {
+  registerDailyVideos();
   registerJobHandler("yt_upload", runUpload, onDead);
   registerJobHandler("yt_post", runPost, onDead);
   registerJobHandler("yt_publish_check", runPublishCheck, onDead);

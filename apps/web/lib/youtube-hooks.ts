@@ -5,6 +5,8 @@ import type {
   CreateYoutubeUploadRequest,
   UpdateYoutubeUploadRequest,
   YoutubeChannelDto,
+  YoutubeDailyDto,
+  YoutubeDailyPlan,
   ContentCheckDto,
   ContentCheckSourceRequest,
   YoutubeBrandDto,
@@ -289,3 +291,21 @@ export const useContentCheckSource = () =>
 /** Description and tags written from the title typed in the publish dialog. */
 export const useMetadataDraft = () =>
   useMutation({ mutationFn: (b: YoutubeMetadataDraftRequest) => apiFetch<YoutubeMetadataDraftDto>("/youtube/metadata-draft", { method: "POST", json: b }) });
+
+/* ------------------------------ Daily videos ------------------------------ */
+
+export const useYoutubeDaily = () =>
+  useQuery({
+    queryKey: [KEY, "daily"],
+    queryFn: () => apiFetch<YoutubeDailyDto>("/youtube/daily"),
+    // Faster while something is being made.
+    refetchInterval: (q) => (q.state.data?.videos.some((v) => v.status === "planned" || v.status === "rendering") ? 10_000 : 60_000),
+  });
+
+export const useSaveDailyPlan = () => useYtMutation((v: { channelId: string; plan: YoutubeDailyPlan }) => apiFetch<YoutubeDailyPlan>(`/youtube/daily/channels/${v.channelId}`, { method: "PUT", json: v.plan }));
+
+export const useMakeDailyVideo = () => useYtMutation((channelId: string) => apiFetch<{ id: string }>(`/youtube/daily/channels/${channelId}/make`, { method: "POST" }));
+
+export const useRetryDailyVideo = () => useYtMutation((id: string) => apiFetch<void>(`/youtube/daily/videos/${id}/retry`, { method: "POST" }));
+
+export const useRemoveDailyVideo = () => useYtMutation((id: string) => apiFetch<void>(`/youtube/daily/videos/${id}`, { method: "DELETE" }));

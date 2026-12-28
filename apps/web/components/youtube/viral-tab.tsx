@@ -17,7 +17,7 @@ import { useYoutubeDiscover, useYoutubeViral, type ViralFilters } from "@/lib/yo
 
 const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "–" : Intl.NumberFormat(undefined, { notation: "compact" }).format(n));
 const selectCls = "h-9 rounded-md border bg-background px-2 text-sm";
-const REGIONS: [string, string][] = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["AE", "UAE"], ["SG", "Singapore"], ["AU", "Australia"], ["CA", "Canada"]];
+export const REGIONS: [string, string][] = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["AE", "UAE"], ["SG", "Singapore"], ["AU", "Australia"], ["CA", "Canada"]];
 const WATCH_KEY = "catgpt.youtube.watchlist";
 
 export function ViralTab() {

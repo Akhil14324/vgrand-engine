@@ -2707,6 +2707,8 @@ model YoutubeChannel {
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
   uploads              YoutubeUpload[]
+  dailyPlan            YoutubeDailyPlan?
+  dailyVideos          YoutubeDailyVideo[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -3024,4 +3026,49 @@ model IgProduction {
 
   @@unique([ideaId, format])
   @@index([scopeKey, brandId])
+}
+
+/// Daily videos for one channel: what it is about and how its videos are made.
+model YoutubeDailyPlan {
+  channelId     String         @id
+  channel       YoutubeChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  enabled       Boolean        @default(false)
+  niche         String
+  language      String         @default("en")
+  region        String         @default("IN")
+  durationSec   Int            @default(30)
+  voiceProvider String         @default("auto")
+  allowAiImages Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@map("youtube_daily_plans")
+}
+
+/// One daily video from brief to calendar. Once "drafted", the upload's status is what counts.
+model YoutubeDailyVideo {
+  id        String         @id @default(uuid())
+  channelId String
+  channel   YoutubeChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  /// planned | rendering | drafted | failed
+  status    String         @default("planned")
+  /// The publish time this video was made for.
+  slotAt    DateTime
+  niche     String
+  region    String
+  brief     Json?
+  /// Titles that were trending when the brief was written.
+  sources   Json           @default("[]")
+  reelId    String?
+  uploadId  String?
+  error     String?        @db.Text
+  costUsd   Float          @default(0)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@unique([channelId, slotAt])
+  @@index([status])
+  @@index([channelId, createdAt])
+  @@index([niche, region, createdAt])
+  @@map("youtube_daily_videos")
 }

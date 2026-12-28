@@ -21,6 +21,7 @@ import { formatInZone, useYoutubeOverview, useYoutubeVideos } from "@/lib/youtub
 import { ChannelsSection, ConfigNotice } from "./channels-section";
 import { ContentCalendar } from "./content-calendar";
 import { ContentCheckTab } from "./content-check-tab";
+import { DailyTab } from "./daily-tab";
 import { BrandTab } from "./brand-tab";
 import { InsightsTab } from "./insights-tab";
 import { PublishDialog } from "./publish-dialog";
@@ -95,6 +96,7 @@ function Body() {
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="calendar">Calendar</TabsTrigger>
+          <TabsTrigger value="daily">Daily videos</TabsTrigger>
           <TabsTrigger value="channels">Channels & automation</TabsTrigger>
           <TabsTrigger value="insights">Insights</TabsTrigger>
           <TabsTrigger value="viral">Viral finder</TabsTrigger>
@@ -121,6 +123,10 @@ function Body() {
 
         <TabsContent value="calendar">
           <ContentCalendar />
+        </TabsContent>
+
+        <TabsContent value="daily">
+          <DailyTab onOpen={setOpen} />
         </TabsContent>
 
         <TabsContent value="channels">
