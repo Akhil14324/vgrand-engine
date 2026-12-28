@@ -17,7 +17,7 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
  */
 const BLOCKED = [
   /^\/mcp(\/|$)/, /^\/oauth(\/|$)/, /^\/\.well-known/, /^\/webhooks(\/|$)/, /\/webhook(\/|$)/, /\/callback(\/|$)/,
-  /^\/social\/meta\//, /\/events$/, /\/media\//, /\/music-files\//, /password/i, /\*/,
+  /^\/social\/meta\//, /\/events$/, /\/media\//, /\/music-files\//, /\/clip-files\//, /password/i, /\*/,
   /^\/uploads\/$/, /^\/theme-assets\//,
 ];
 export const isBlocked = (path: string) => BLOCKED.some((re) => re.test(path));

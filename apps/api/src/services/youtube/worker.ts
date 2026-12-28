@@ -9,6 +9,7 @@
  *  yt_maintenance    every 15 min: recovery after restarts (re-arms lost jobs)
  *  yt_autopilot      every 30 min: agent-driven publishing (autopilot.ts)
  *  yt_daily_*        original videos per channel, ending in approval (daily.ts)
+ *  yt_clip_render    a creator clip plus reaction, ending in approval (clips.ts)
  *
  * Every handler re-reads the row and acts only from the status it expects, so
  * a duplicate or late job is a no-op.
@@ -26,6 +27,8 @@ import { addToPlaylists, fetchStats, fetchVideoStatus, resumableUpload, setThumb
 import { metaOf, schedulePostJob, scheduleUploadJob, transition, uploadRunAt, type UploadRow } from "./uploads.js";
 import { runAutopilot } from "./autopilot.js";
 import { registerDailyVideos } from "./daily.js";
+import { takeSnapshot } from "./report.js";
+import { registerClips, tidyClips } from "./clips.js";
 
 /** Extra bookkeeping kept next to the upload session in `uploadState`. */
 type PostState = UploadState & { thumbDone?: boolean; playlistsDone?: boolean; privacyFixed?: boolean; processingSince?: string };
@@ -277,7 +280,8 @@ export async function syncAll(): Promise<void> {
       if (!c.analyticsAt || Date.now() - c.analyticsAt.getTime() > 20 * 3_600_000) await refreshAnalytics(c);
       const recent = await prisma.youtubeUpload.findMany({
         where: { channelId: c.id, status: "published", youtubeVideoId: { not: null }, publishedAt: { gte: new Date(Date.now() - 60 * 86_400_000) } },
-        select: { id: true, youtubeVideoId: true },
+        select: { id: true, youtubeVideoId: true, publishedAt: true },
+        orderBy: { publishedAt: "desc" },
         take: 200,
       });
       for (let i = 0; i < recent.length; i += 50) {
@@ -285,7 +289,9 @@ export async function syncAll(): Promise<void> {
         const stats = await fetchStats(c, batch.map((b) => b.youtubeVideoId!));
         for (const b of batch) {
           const s = stats.get(b.youtubeVideoId!);
-          if (s) await prisma.youtubeUpload.update({ where: { id: b.id }, data: { views: s.views, likes: s.likes, comments: s.comments, ytPrivacyStatus: s.privacy, statsAt: new Date() } });
+          if (!s) continue;
+          await prisma.youtubeUpload.update({ where: { id: b.id }, data: { views: s.views, likes: s.likes, comments: s.comments, ytPrivacyStatus: s.privacy, statsAt: new Date() } });
+          await takeSnapshot(b.id, b.publishedAt, s);
         }
       }
       if (c.brandId) await writePerformanceMemory(c.id, c.brandId, c.title);
@@ -392,6 +398,7 @@ const SINGLETONS = [
 
 export function registerYoutubePublishing(): void {
   registerDailyVideos();
+  registerClips();
   registerJobHandler("yt_upload", runUpload, onDead);
   registerJobHandler("yt_post", runPost, onDead);
   registerJobHandler("yt_publish_check", runPublishCheck, onDead);
@@ -401,6 +408,7 @@ export function registerYoutubePublishing(): void {
   });
   registerJobHandler("yt_maintenance", async () => {
     await recoverJobs();
+    await tidyClips();
     return later(MAINT_MS);
   });
   registerJobHandler("yt_autopilot", async () => {

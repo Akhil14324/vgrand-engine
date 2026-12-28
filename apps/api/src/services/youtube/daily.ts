@@ -23,6 +23,9 @@ import {
   YT_DAILY,
   YT_QUOTA,
   YT_SLOT_HOLDING,
+  titlePatterns,
+  type YoutubeDailyBulkRequest,
+  type YoutubeDailyBulkResult,
   youtubeViralQuerySchema,
   type CreateReelRequest,
   type DailyBrief,
@@ -42,6 +45,7 @@ import { YoutubeQuotaError } from "./api.js";
 import { getChannelForUser, visibleChannelsWhere } from "./channels.js";
 import { recordYoutubeEvent } from "./events.js";
 import { viralFeed } from "./insights.js";
+import { viralReport } from "./report.js";
 import { createUpload, takenSlots, toUploadDto, uploadsWhere } from "./uploads.js";
 
 type Channel = Prisma.YoutubeChannelGetPayload<object>;
@@ -232,12 +236,13 @@ async function makeBrief(video: VideoRow, channel: Channel, plan: PlanRow): Prom
     prisma.youtubeUpload.findMany({ where: { channelId: channel.id }, orderBy: [{ views: { sort: "desc", nulls: "last" } }], take: 40, select: { title: true, views: true } }),
   ]);
   await prisma.youtubeDailyVideo.updateMany({ where: { id: video.id }, data: { sources: sources as unknown as Prisma.InputJsonValue } });
+  const patterns = titlePatterns(await viralReport(channel.userId, "d2"));
   const previous = [...earlier.map((e) => (e.brief as unknown as StoredBrief).title), ...uploads.map((u) => u.title)];
   const best = uploads.filter((u) => u.views !== null).slice(0, 5).map((u) => `${u.title} (${u.views} views)`);
   let feedback: string[] = [];
   let usd = video.costUsd;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await dailyDeps.writeBrief(dailyBriefPrompt({ niche: video.niche, language: plan.language, durationSec: plan.durationSec, sources, previous, best, feedback }));
+    const raw = await dailyDeps.writeBrief(dailyBriefPrompt({ niche: video.niche, language: plan.language, durationSec: plan.durationSec, sources, previous, best, patterns, feedback }));
     usd += REEL_COST_RATES.scriptUsd;
     await prisma.youtubeDailyVideo.updateMany({ where: { id: video.id }, data: { costUsd: usd } });
     const brief = parseDailyBrief(raw);
@@ -369,6 +374,29 @@ export async function saveDailyPlan(userId: string, channelId: string, plan: You
   if (!plan.enabled) await prisma.youtubeDailyVideo.deleteMany({ where: { channelId, status: "planned" } });
   else await bumpSweep();
   return planDto(row);
+}
+
+/** The same settings for many channels; each one that can't take them is reported, the rest are saved. */
+export async function saveDailyBulk(userId: string, body: YoutubeDailyBulkRequest): Promise<YoutubeDailyBulkResult> {
+  const out: YoutubeDailyBulkResult = { saved: 0, skipped: [] };
+  for (const item of body.channels) {
+    let title = item.channelId;
+    try {
+      const channel = await getChannelForUser(userId, item.channelId);
+      title = channel.title;
+      const niche = item.niche?.trim() || (await prisma.youtubeDailyPlan.findUnique({ where: { channelId: channel.id }, select: { niche: true } }))?.niche;
+      if (!niche || niche.length < 3) {
+        out.skipped.push({ channelId: item.channelId, title, reason: "Add a niche (at least 3 letters)." });
+        continue;
+      }
+      await saveDailyPlan(userId, channel.id, { ...body.settings, niche });
+      out.saved++;
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err;
+      out.skipped.push({ channelId: item.channelId, title, reason: err.message });
+    }
+  }
+  return out;
 }
 
 export async function makeDailyVideoNow(userId: string, channelId: string): Promise<{ id: string }> {

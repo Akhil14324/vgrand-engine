@@ -2709,6 +2709,8 @@ model YoutubeChannel {
   uploads              YoutubeUpload[]
   dailyPlan            YoutubeDailyPlan?
   dailyVideos          YoutubeDailyVideo[]
+  clipLink             YoutubeClipLink?
+  clips                YoutubeClip[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -2783,6 +2785,7 @@ model YoutubeUpload {
   agentTaskId           String?
   createdAt             DateTime        @default(now())
   updatedAt             DateTime        @updatedAt
+  snapshots             YoutubeVideoSnapshot[]
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([channelId, status, publishAt])
@@ -3071,4 +3074,60 @@ model YoutubeDailyVideo {
   @@index([channelId, createdAt])
   @@index([niche, region, createdAt])
   @@map("youtube_daily_videos")
+}
+
+/// A published video's numbers at a fixed age, so videos can be compared fairly.
+model YoutubeVideoSnapshot {
+  uploadId String
+  upload   YoutubeUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  /// d2 | d7
+  age      String
+  views    Int
+  likes    Int?
+  comments Int?
+  takenAt  DateTime      @default(now())
+
+  @@id([uploadId, age])
+  @@map("youtube_video_snapshots")
+}
+
+/// The one upload link of a channel that creators send their clips through.
+model YoutubeClipLink {
+  channelId String         @id
+  channel   YoutubeChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId    String
+  token     String         @unique
+  createdAt DateTime       @default(now())
+
+  @@map("youtube_clip_links")
+}
+
+/// A creator's clip with the permission they gave, through to the calendar.
+model YoutubeClip {
+  id            String         @id @default(uuid())
+  channelId     String
+  channel       YoutubeChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  /// Whose link it came through.
+  userId        String
+  creatorName   String
+  creatorHandle String
+  consentText   String         @db.Text
+  consentAt     DateTime       @default(now())
+  /// File names inside STORAGE_PATH/creator-clips/<id>.
+  sourceFile    String
+  reactionFile  String?
+  outputFile    String?
+  sizeBytes     Int
+  durationSec   Float
+  /// received | rendering | ready | failed
+  status        String         @default("received")
+  settings      Json?
+  uploadId      String?
+  error         String?        @db.Text
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([channelId, createdAt])
+  @@index([userId])
+  @@map("youtube_clips")
 }

@@ -10,6 +10,9 @@ import path from "node:path";
 import { Prisma, prisma } from "@catgpt/db";
 import {
   checkYoutubeMeta,
+  creditLine,
+  findCreditLine,
+  withCredit,
   hourPerformance,
   slotProblem,
   suggestSlots,
@@ -33,6 +36,7 @@ import { enqueueJob, rearmJob, wakeJobWorker } from "../shorts/jobs.js";
 import { signFile } from "../shorts/storage.js";
 import { getChannelForUser, visibleChannelsWhere, type ChannelFull } from "./channels.js";
 import { recordYoutubeEvent } from "./events.js";
+import { clipFile } from "./clip-files.js";
 import { ownedFile, removeUploadFiles, sha256File, snapshotInto } from "./files.js";
 import { updateRemoteVideo, setThumbnail } from "./remote.js";
 import { YoutubeAuthError, YoutubeQuotaError, type ChannelWithAccount } from "./api.js";
@@ -75,7 +79,7 @@ export function toUploadDto(u: UploadRow): YoutubeUploadDto {
     ...metaOf(u),
     status: u.status as YoutubeUploadStatus,
     origin: u.origin as "user" | "agent",
-    source: u.source as "reel" | "file",
+    source: u.source as YoutubeUploadDto["source"],
     sourceId: u.sourceId,
     scheduleMode: (u.scheduleMode as YoutubeUploadDto["scheduleMode"]) ?? null,
     publishAt: u.publishAt?.toISOString() ?? null,
@@ -269,6 +273,16 @@ export async function createUpload(userId: string, body: CreateYoutubeUploadRequ
     sourceId = reel.id;
     aiCostUsd = reel.costUsd;
     brandId = reel.brandId ?? brandId;
+  } else if (body.source.type === "clip") {
+    const clip = await prisma.youtubeClip.findFirst({ where: { id: body.source.clipId, channelId: channel.id } });
+    if (!clip?.outputFile) throw notFound("Rendered clip not found");
+    src = clipFile(clip.id, clip.outputFile);
+    const probe = clip.settings as { durationSec?: number } | null;
+    media = { durationSec: probe?.durationSec ?? clip.durationSec, width: 1080, height: 1920 };
+    sourceId = clip.id;
+    // Whatever was typed, the creator's credit is in the description and it is real footage.
+    meta.description = withCredit(meta.description, creditLine(clip.creatorName, clip.creatorHandle));
+    meta.containsSyntheticMedia = false;
   } else {
     const f = await ownedFile(userId, body.source.fileId, "video");
     src = f.path;
@@ -378,6 +392,9 @@ export async function updateUpload(userId: string, id: string, body: UpdateYoutu
   // A video already on YouTube changes there directly, so only the channel owner may touch it.
   if (u.youtubeVideoId) requireManage(channel);
   const meta = youtubeMetaSchema.parse({ ...metaOf(u), ...(body.meta ?? {}) });
+  // A creator clip keeps its credit line through every edit.
+  const credit = u.source === "clip" ? findCreditLine(u.description) : null;
+  if (credit) meta.description = withCredit(meta.description, credit);
   const check = checkYoutubeMeta(meta, { durationSec: u.durationSec, width: u.width, height: u.height });
   if (check.errors.length) throw new HttpError(400, check.errors.join(" "), "INVALID_META");
   const data: Prisma.YoutubeUploadUpdateInput = { ...meta, warnings: check.warnings };

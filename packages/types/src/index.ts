@@ -1165,6 +1165,8 @@ export * from "./review-qr";
 export * from "./integrations";
 export * from "./youtube";
 export * from "./youtube-daily";
+export * from "./youtube-clips";
+export * from "./youtube-report";
 
 export * from "./crm-sheet";
 export * from "./crm-formula";

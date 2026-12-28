@@ -172,6 +172,8 @@ export const createYoutubeUploadSchema = z.object({
     z.object({ type: z.literal("reel"), reelId: z.string().uuid() }),
     /** A file sent first to POST /youtube/files. */
     z.object({ type: z.literal("file"), fileId: z.string().uuid() }),
+    /** A rendered creator clip (youtube-clips.ts). */
+    z.object({ type: z.literal("clip"), clipId: z.string().uuid() }),
   ]),
   meta: youtubeMetaSchema,
   schedule: youtubeScheduleSchema,
@@ -244,7 +246,7 @@ export interface YoutubeUploadDto {
   defaultLanguage: string | null;
   status: YoutubeUploadStatus;
   origin: "user" | "agent";
-  source: "reel" | "file";
+  source: "reel" | "file" | "clip";
   sourceId: string | null;
   scheduleMode: "now" | "manual" | "smart" | null;
   publishAt: string | null;

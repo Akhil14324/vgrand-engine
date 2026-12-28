@@ -38,6 +38,20 @@ export const youtubeDailyPlanSchema = z.object({
 });
 export type YoutubeDailyPlan = z.infer<typeof youtubeDailyPlanSchema>;
 
+/** One set of settings for many channels; a blank niche keeps the channel's own. */
+export const youtubeDailyBulkSchema = z.object({
+  settings: youtubeDailyPlanSchema.omit({ niche: true }),
+  channels: z
+    .array(z.object({ channelId: z.string().uuid(), niche: z.string().max(80).optional() }))
+    .min(1)
+    .max(50),
+});
+export type YoutubeDailyBulkRequest = z.infer<typeof youtubeDailyBulkSchema>;
+export interface YoutubeDailyBulkResult {
+  saved: number;
+  skipped: { channelId: string; title: string; reason: string }[];
+}
+
 export const DEFAULT_DAILY_PLAN: Omit<YoutubeDailyPlan, "niche"> = {
   enabled: false,
   language: "en",
@@ -149,6 +163,8 @@ export function dailyBriefPrompt(input: {
   sources: DailySource[];
   previous: string[];
   best: string[];
+  /** What has done measurably better across the owner's channels (youtube-report.ts). */
+  patterns?: string[];
   feedback?: string[];
 }): { system: string; user: string } {
   const language = reelLanguage(input.language).label;
@@ -168,6 +184,7 @@ export function dailyBriefPrompt(input: {
     `Length: ${input.durationSec} seconds`,
     `Doing well right now:\n${list(input.sources.slice(0, 12).map((s) => `${s.title}${s.views !== null ? ` (${s.views} views)` : ""}`))}`,
     `This channel's best videos:\n${list(input.best.slice(0, 5))}`,
+    input.patterns?.length ? `What has worked on the owner's channels (a hint, not a rule):\n${list(input.patterns.slice(0, 3))}` : "",
     `Already covered, do not repeat:\n${list(input.previous.slice(0, 30))}`,
     input.feedback?.length ? `Your last attempt was refused. Fix this:\n${list(input.feedback)}` : "",
   ]

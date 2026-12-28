@@ -22,6 +22,8 @@ import {
   youtubeUploadListQuerySchema,
   youtubeViralQuerySchema,
   youtubeDailyPlanSchema,
+  youtubeDailyBulkSchema,
+  YT_REPORT_AGES,
 } from "@catgpt/types";
 import { env } from "../env.js";
 import { badRequest, HttpError, parseBody } from "../lib/errors.js";
@@ -32,7 +34,8 @@ import { getChannelForUser, disconnectChannel, listChannels, listPlaylists, rece
 import { MAX_THUMB_BYTES, MAX_VIDEO_BYTES, storeReceivedFile } from "../services/youtube/files.js";
 import { listEvents, youtubeOverview } from "../services/youtube/overview.js";
 import { brandAnalysis } from "../services/youtube/brand.js";
-import { dailyOverview, makeDailyVideoNow, removeDailyVideo, retryDailyVideo, saveDailyPlan } from "../services/youtube/daily.js";
+import { dailyOverview, makeDailyVideoNow, removeDailyVideo, retryDailyVideo, saveDailyBulk, saveDailyPlan } from "../services/youtube/daily.js";
+import { viralReport } from "../services/youtube/report.js";
 import { bulkUpdateSettings, channelInsights, discoverChannels, fleetInsights, viralFeed } from "../services/youtube/insights.js";
 import {
   approveUpload,
@@ -72,6 +75,7 @@ async function receiveFile(req: FastifyRequest, limit: number): Promise<{ tmp: s
   return { tmp, name: file.filename };
 }
 
+const reportQuery = z.object({ age: z.enum(YT_REPORT_AGES).default("d2") });
 const idParam = z.object({ id: z.string().uuid() });
 
 /**
@@ -164,6 +168,10 @@ export async function youtubeRoutes(app: FastifyInstance) {
   /* ------------------------------- daily videos ----------------------------- */
 
   app.get("/youtube/daily", async (req) => dailyOverview(req.userId));
+
+  app.put("/youtube/daily/bulk", async (req) => saveDailyBulk(req.userId, parseBody(youtubeDailyBulkSchema, req.body)));
+
+  app.get<{ Querystring: { age?: string } }>("/youtube/report", async (req) => viralReport(req.userId, parseBody(reportQuery, req.query).age));
 
   app.put<{ Params: { id: string } }>("/youtube/daily/channels/:id", async (req) => saveDailyPlan(req.userId, parseBody(idParam, req.params).id, parseBody(youtubeDailyPlanSchema, req.body)));
 

@@ -32,6 +32,7 @@ import {
   useYoutubeDaily,
   useYoutubeUploadAction,
 } from "@/lib/youtube-hooks";
+import { BulkSetup } from "./daily-bulk";
 import { REGIONS } from "./viral-tab";
 
 const selectCls = "h-9 w-full rounded-md border bg-background px-2 text-sm";
@@ -53,7 +54,10 @@ export function DailyTab({ onOpen }: { onOpen: (uploadId: string) => void }) {
       <Review videos={review} onOpen={onOpen} />
       {unfinished.length > 0 && <Unfinished videos={unfinished} />}
       <section className="space-y-2">
-        <h2 className="text-base font-medium">Channels</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-base font-medium">Channels</h2>
+          {channels.filter((c) => c.canManage).length > 1 && <BulkSetup channels={channels.filter((c) => c.canManage)} />}
+        </div>
         <p className="text-xs text-muted-foreground">
           How often a channel gets a video follows its posting limits and preferred times under Channels & automation. A video is made up to {YT_DAILY.lookaheadHours} hours before its time.
         </p>

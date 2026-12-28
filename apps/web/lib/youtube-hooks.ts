@@ -6,6 +6,12 @@ import type {
   UpdateYoutubeUploadRequest,
   YoutubeChannelDto,
   YoutubeDailyDto,
+  YoutubeDailyBulkRequest,
+  YoutubeDailyBulkResult,
+  YoutubeReportAge,
+  YoutubeReportDto,
+  YoutubeClipsDto,
+  ClipRenderSettings,
   YoutubeDailyPlan,
   ContentCheckDto,
   ContentCheckSourceRequest,
@@ -309,3 +315,32 @@ export const useMakeDailyVideo = () => useYtMutation((channelId: string) => apiF
 export const useRetryDailyVideo = () => useYtMutation((id: string) => apiFetch<void>(`/youtube/daily/videos/${id}/retry`, { method: "POST" }));
 
 export const useRemoveDailyVideo = () => useYtMutation((id: string) => apiFetch<void>(`/youtube/daily/videos/${id}`, { method: "DELETE" }));
+
+/* --------------------------- Bulk setup and report ------------------------- */
+
+export const useSaveDailyBulk = () => useYtMutation((body: YoutubeDailyBulkRequest) => apiFetch<YoutubeDailyBulkResult>("/youtube/daily/bulk", { method: "PUT", json: body }));
+
+export const useYoutubeReport = (age: YoutubeReportAge) =>
+  useQuery({ queryKey: [KEY, "report", age], queryFn: () => apiFetch<YoutubeReportDto>(`/youtube/report?age=${age}`), placeholderData: (prev) => prev });
+
+/* ------------------------------ Creator clips ------------------------------ */
+
+export const useYoutubeClips = () =>
+  useQuery({
+    queryKey: [KEY, "clips"],
+    queryFn: () => apiFetch<YoutubeClipsDto>("/youtube/clips"),
+    refetchInterval: (q) => (q.state.data?.clips.some((c) => c.status === "rendering") ? 5_000 : 60_000),
+  });
+
+export const useSetClipLink = () => useYtMutation((v: { channelId: string; on: boolean }) => apiFetch<{ path: string | null }>(`/youtube/clips/link/${v.channelId}`, { method: "PUT", json: { on: v.on } }));
+
+export const useUploadReaction = () =>
+  useYtMutation((v: { id: string; file: File }) => {
+    const fd = new FormData();
+    fd.append("file", v.file);
+    return apiFetch<void>(`/youtube/clips/${v.id}/reaction`, { method: "POST", body: fd });
+  });
+
+export const useRenderClip = () => useYtMutation((v: { id: string; settings: ClipRenderSettings }) => apiFetch<void>(`/youtube/clips/${v.id}/render`, { method: "POST", json: v.settings }));
+
+export const useDeleteClip = () => useYtMutation((id: string) => apiFetch<void>(`/youtube/clips/${id}`, { method: "DELETE" }));
