@@ -1,5 +1,5 @@
-/** Real ffmpeg renders of each layout, including a browser-style WebM reaction and a silent clip. */
-import { execFile } from "node:child_process";
+/** Real ffmpeg renders of each layout, including a browser-style WebM reaction and a silent clip. Skipped without ffmpeg. */
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { buildClipArgs, parseClipProbe, type ClipPlan } from "./clip-logic.js";
 import { drawOverlay } from "./clips.js";
 
 const run = promisify(execFile);
+const haveTools = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
 let dir = "";
 const file = (name: string) => path.join(dir, name);
 const ffmpeg = (args: string[]) => run("ffmpeg", ["-y", "-loglevel", "error", ...args]);
@@ -25,6 +26,7 @@ async function pixel(f: string, x: number, y: number): Promise<[number, number, 
 }
 
 beforeAll(async () => {
+  if (!haveTools) return;
   dir = await mkdtemp(path.join(tmpdir(), "clip-"));
   // A landscape red clip with sound, a silent one, and a blue WebM "webcam" reaction.
   await ffmpeg(["-f", "lavfi", "-i", "color=red:s=640x360:d=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-shortest", "-pix_fmt", "yuv420p", file("source.mp4")]);
@@ -33,7 +35,7 @@ beforeAll(async () => {
   await writeFile(file("overlay.png"), drawOverlay("Asha Rao", "@asharao", "ఇది నిజమా? Wait for the end"));
 }, 60_000);
 afterAll(async () => {
-  await rm(dir, { recursive: true, force: true });
+  if (dir) await rm(dir, { recursive: true, force: true });
 });
 
 const plan = (o: Partial<ClipPlan>): ClipPlan => ({
@@ -49,7 +51,7 @@ const plan = (o: Partial<ClipPlan>): ClipPlan => ({
   ...o,
 });
 
-describe("creator clip render (ffmpeg)", () => {
+describe.skipIf(!haveTools)("creator clip render (ffmpeg)", () => {
   it("stacks the whole clip above the reaction, holding its last frame when it ends early", async () => {
     await ffmpeg(buildClipArgs(plan({ out: file("stacked.mp4") })).slice(4));
     const p = await probe(file("stacked.mp4"));
