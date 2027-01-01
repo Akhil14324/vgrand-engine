@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { BellRing, Check, ChevronLeft, ChevronRight, Clock, ExternalLink, Loader2, Play, X } from "lucide-react";
-import { addDays, istDate, mondayOf, type PostingDayDto, type PostingDayState, type PostingWeekDto } from "@catgpt/types";
+import { POSTING_PLATFORM_LABEL, type PostingDayDto, type PostingDayState, type PostingPlatform, type PostingWeekDto } from "@catgpt/types";
 import { usePostingWeek, useSavePostingTracker } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -24,20 +24,20 @@ const istTime = (at: string) =>
   new Date(at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const select = "h-8 rounded-lg border border-border bg-background px-2 text-sm";
 
-/** One week of daily posting for an Instagram account, with its reminder settings. */
-export function PostingWeek() {
+/** One week of daily videos for one platform, with its reminder settings. */
+export function PostingWeek({ platform, from, onShift }: { platform: PostingPlatform; from: string; onShift: (weeks: number) => void }) {
   const [accountId, setAccountId] = useState<string | null>(null);
-  const [from, setFrom] = useState(() => mondayOf(istDate(new Date())));
-  const { data, isLoading, error } = usePostingWeek(accountId, from);
+  const { data, isLoading, error } = usePostingWeek(platform, accountId, from);
+  const name = POSTING_PLATFORM_LABEL[platform];
   const save = useSavePostingTracker();
 
   if (isLoading) return <div className="h-40 animate-pulse rounded-2xl border border-border bg-muted/40" />;
-  if (error) return <p className="text-sm text-destructive">Posting tracker: {error.message}</p>;
+  if (error) return <p className="text-sm text-destructive">{name}: {error.message}</p>;
   if (!data) return null;
   if (!data.accountId) {
     return (
       <div className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground shadow-sm">
-        Connect an Instagram account to track daily posting.
+        Connect {platform === "youtube" ? "a YouTube channel" : "an Instagram account"} in CatGPT to track daily videos.
       </div>
     );
   }
@@ -47,7 +47,7 @@ export function PostingWeek() {
       saving={save.isPending}
       saveError={save.error?.message ?? null}
       onAccount={setAccountId}
-      onShift={(n) => setFrom((f) => addDays(f, n * 7))}
+      onShift={onShift}
       onSave={(enabled, nudgeHour) => save.mutate({ accountId: data.accountId!, enabled, nudgeHour })}
     />
   );
@@ -73,16 +73,16 @@ function Week({
   return (
     <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="text-lg font-medium">Daily posting</h2>
+        <h2 className="text-lg font-medium">{POSTING_PLATFORM_LABEL[data.platform]}</h2>
         <select
-          aria-label="Instagram account to track"
+          aria-label={`${POSTING_PLATFORM_LABEL[data.platform]} account to track`}
           className={select}
           value={data.accountId ?? ""}
           onChange={(e) => onAccount(e.target.value)}
         >
           {data.accounts.map((a) => (
             <option key={a.id} value={a.id}>
-              @{(a.handle ?? "instagram").replace(/^@/, "")}
+              {(a.handle ?? data.platform).replace(/^@/, "")}
               {a.tracked ? " · reminders on" : ""}
             </option>
           ))}
@@ -136,20 +136,20 @@ function Week({
 
       {data.enabled && (
         <p className="mt-1 text-xs text-muted-foreground">
-          A nudge at {hourLabel(data.nudgeHour)} if the day has no post, and a missed notice at 9 am the next morning (India time).
+          A nudge at {hourLabel(data.nudgeHour)} if the day has no video, and a missed notice at 9 am the next morning (India time).
         </p>
       )}
       {saveError && <p className="mt-1 text-xs text-destructive">{saveError}</p>}
       {data.warning && (
         <p className="mt-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-          Could not read Instagram, so posts made directly on Instagram are missing here. {data.warning}
+          Could not read {POSTING_PLATFORM_LABEL[data.platform]}, so videos posted directly there are missing here. {data.warning}
         </p>
       )}
 
       <div className="mt-3 overflow-x-auto">
         <div className="grid min-w-[700px] grid-cols-7 gap-2">
           {data.days.map((d) => (
-            <Day key={d.date} day={d} isToday={d.date === data.today} />
+            <Day key={d.date} day={d} isToday={d.date === data.today} platform={data.platform} />
           ))}
         </div>
       </div>
@@ -157,7 +157,7 @@ function Week({
   );
 }
 
-function Day({ day, isToday }: { day: PostingDayDto; isToday: boolean }) {
+function Day({ day, isToday, platform }: { day: PostingDayDto; isToday: boolean; platform: PostingPlatform }) {
   const s = STATE[day.state];
   const Icon = day.state === "posted" ? Check : day.state === "missed" ? X : Clock;
   return (
@@ -181,7 +181,7 @@ function Day({ day, isToday }: { day: PostingDayDto; isToday: boolean }) {
         >
           {p.thumbnailUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={p.thumbnailUrl} alt={p.caption || "Instagram post"} className="aspect-square w-full rounded-lg object-cover" />
+            <img src={p.thumbnailUrl} alt={p.caption || "Posted video"} className="aspect-square w-full rounded-lg object-cover" />
           ) : (
             <span className="flex aspect-square w-full items-center justify-center rounded-lg bg-muted">
               <Play className="size-5 text-muted-foreground" />
@@ -189,7 +189,7 @@ function Day({ day, isToday }: { day: PostingDayDto; isToday: boolean }) {
           )}
           <span className="mt-1 flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span className="truncate">
-              {p.source === "app" ? "App" : "Instagram"} · {istTime(p.at)}
+              {p.source === "app" ? "App" : POSTING_PLATFORM_LABEL[platform]} · {istTime(p.at)}
             </span>
             {p.permalink && <ExternalLink className="size-3 shrink-0 group-hover:text-primary" />}
           </span>

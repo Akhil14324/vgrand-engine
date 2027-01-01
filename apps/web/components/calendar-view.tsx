@@ -39,7 +39,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { minScheduleValue } from "@/components/social-share";
-import { PostingWeek } from "@/components/posting-week";
 import {
   DayOptions,
   FillDialog,
@@ -444,7 +443,9 @@ function CalendarContent() {
         <NotificationBell />
       </header>
 
-      <PostingWeek />
+      <Link href="/video-tracker" className="text-sm text-primary underline">
+        Daily video tracker (Instagram and YouTube) →
+      </Link>
 
       {proposedByPlan.map(([planId, n]) => (
         <div

@@ -37,6 +37,7 @@ import type {
   HolidayDto,
   SocialAccountDto,
   SocialCalendarItemDto,
+  PostingPlatform,
   PostingWeekDto,
   SavePostingTrackerRequest,
   SocialPlatformsDto,
@@ -1110,13 +1111,13 @@ export function useSocialCalendar(from: Date, to: Date) {
   });
 }
 
-export function usePostingWeek(accountId: string | null, from: string) {
+export function usePostingWeek(platform: PostingPlatform, accountId: string | null, from: string) {
   return useQuery({
-    queryKey: ["social", "posting", accountId, from],
+    queryKey: ["social", "posting", platform, accountId, from],
     // Keep the last week on screen while the next one loads.
     placeholderData: (previous) => previous,
     queryFn: () =>
-      apiFetch<PostingWeekDto>(`/social/posting-tracker?from=${from}${accountId ? `&accountId=${accountId}` : ""}`),
+      apiFetch<PostingWeekDto>(`/social/posting-tracker?platform=${platform}&from=${from}${accountId ? `&accountId=${accountId}` : ""}`),
     refetchInterval: 120_000,
   });
 }

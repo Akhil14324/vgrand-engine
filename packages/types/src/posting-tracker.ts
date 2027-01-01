@@ -1,9 +1,13 @@
 /**
- * Daily posting tracker on the Social Calendar: one post a day on an Instagram
- * account, seven days a week, judged in India time. Posts made in CatGPT and
- * posts made directly on Instagram both count (stories do not).
+ * Video tracker: one video a day on each tracked Instagram account and YouTube
+ * channel, seven days a week, judged in India time. Videos posted from CatGPT
+ * and directly on the platform both count (photos and stories do not).
  */
 import { z } from "zod";
+
+export const POSTING_PLATFORMS = ["instagram", "youtube"] as const;
+export type PostingPlatform = (typeof POSTING_PLATFORMS)[number];
+export const POSTING_PLATFORM_LABEL: Record<PostingPlatform, string> = { instagram: "Instagram", youtube: "YouTube" };
 
 /** A day that ended with nothing posted is reported from this hour the next morning. */
 export const POSTING_MISSED_HOUR = 9;
@@ -13,6 +17,7 @@ const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const postingWeekQuerySchema = z.object({
   accountId: z.string().uuid().optional(),
+  platform: z.enum(POSTING_PLATFORMS).optional(),
   /** Any day of the wanted week; defaults to this week. */
   from: ymd.optional(),
 });
@@ -28,14 +33,14 @@ export type SavePostingTrackerRequest = z.input<typeof savePostingTrackerSchema>
 /**
  * posted: something went out that day. scheduled: nothing yet, but a CatGPT post
  * is queued. pending: today, nothing yet. missed: a past day with nothing.
- * upcoming: a future day. unknown: Instagram could not be read, so no verdict.
+ * upcoming: a future day. unknown: the platform could not be read, so no verdict.
  */
 export type PostingDayState = "posted" | "scheduled" | "pending" | "missed" | "upcoming" | "unknown";
 
 export interface PostingPostDto {
   id: string;
-  /** "app": published from CatGPT. "instagram": posted directly on Instagram. */
-  source: "app" | "instagram";
+  /** "app": published from CatGPT. Otherwise posted directly on the platform. */
+  source: "app" | PostingPlatform;
   at: string;
   caption: string;
   isVideo: boolean;
@@ -57,6 +62,7 @@ export interface PostingAccountDto {
 }
 
 export interface PostingWeekDto {
+  platform: PostingPlatform;
   accounts: PostingAccountDto[];
   accountId: string | null;
   handle: string | null;
@@ -66,7 +72,7 @@ export interface PostingWeekDto {
   to: string;
   today: string;
   days: PostingDayDto[];
-  /** Why direct Instagram posts may be missing from this week. */
+  /** Why direct posts may be missing from this week. */
   warning: string | null;
 }
 
@@ -93,7 +99,7 @@ export function buildPostingWeek(input: {
   posts: PostingPostDto[];
   /** India-time dates of posts still queued in CatGPT. */
   scheduled: string[];
-  /** False when Instagram could not be read: absence then proves nothing. */
+  /** False when the platform could not be read: absence then proves nothing. */
   complete: boolean;
 }): PostingDayDto[] {
   return Array.from({ length: 7 }, (_, i) => {

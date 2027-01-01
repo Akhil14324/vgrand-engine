@@ -54,6 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { icon: Store, label: "Brand", href: "/brand" },
       { icon: ImageIcon, label: "Library", href: "/library" },
       { icon: CalendarDays, label: "Social Calendar", href: "/calendar" },
+      { icon: Clapperboard, label: "Video Tracker", href: "/video-tracker" },
       { icon: PanelBottom, label: "Creator Strip", href: "/creator-strip" },
       { icon: Bot, label: "Marketing Agents", href: "/marketing-agents" },
       { icon: SearchCheck, label: "Local SEO", href: "/seo" },

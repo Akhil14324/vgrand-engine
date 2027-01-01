@@ -162,7 +162,7 @@ export const notifySocialPostSettled = safe("social-post", async (postId: string
 
 /* ---------------------------- daily posting tracker ------------------------ */
 
-type PostingEvent = { accountKey: string; handle: string; date: string };
+type PostingEvent = { accountKey: string; handle: string; date: string; platform: string };
 
 const postingNotice = (kind: "nudge" | "missed") =>
   safe(`posting-${kind}`, async (userId: string, e: PostingEvent) => {
@@ -171,10 +171,10 @@ const postingNotice = (kind: "nudge" | "missed") =>
       userId,
       category: "followups",
       type: `posting.${kind}`,
-      title: kind === "nudge" ? `Today's post isn't up yet: @${e.handle}` : `Post missed: @${e.handle}`,
-      body: kind === "nudge" ? "Nothing has been posted on Instagram today. Post before the day ends." : `Nothing was posted on ${day}.`,
+      title: kind === "nudge" ? `No ${e.platform} video yet today: ${e.handle}` : `${e.platform} video missed: ${e.handle}`,
+      body: kind === "nudge" ? `Nothing has been posted on ${e.platform} today. Post the video before the day ends.` : `No ${e.platform} video was posted on ${day}.`,
       module: "social",
-      url: "/calendar",
+      url: "/video-tracker",
       dedupeKey: `posting-${kind}:${e.accountKey}:${e.date}`,
     });
   });
