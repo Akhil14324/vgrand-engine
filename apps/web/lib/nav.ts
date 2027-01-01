@@ -74,6 +74,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { icon: Youtube, label: "YouTube", href: "/youtube" },
       { icon: MessageCircleReply, label: "IG Automations", href: "/automations" },
       { icon: MessagesSquare, label: "WhatsApp", href: "/whatsapp" },
+      { icon: Target, label: "Meta Ads", href: "/meta-ads" },
       { icon: Instagram, label: "Instagram", href: "/instagram" },
       { icon: Flame, label: "Instagram Trends", href: "/instagram/trends" },
       { icon: BarChart3, label: "Instagram Insights", href: "/instagram-insights" },
