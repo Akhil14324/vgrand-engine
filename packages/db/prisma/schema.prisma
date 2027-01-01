@@ -149,6 +149,7 @@ model Brand {
   marketingLearnings  MarketingLearning[]
   marketingDecisions  MarketingDecision[]
   trackingLinks       TrackingLink[]
+  metaAdAccount       MetaAdAccount?
   siteVisits          SiteVisit[]
   objectionReports    ObjectionReport[]
   seoSite             SeoSite?
@@ -3130,4 +3131,46 @@ model YoutubeClip {
   @@index([channelId, createdAt])
   @@index([userId])
   @@map("youtube_clips")
+}
+
+// ---------------------------------------------------------------------------
+// Meta Ads: one ad account per brand.
+// ---------------------------------------------------------------------------
+
+model MetaAdAccount {
+  id              String   @id @default(uuid())
+  brandId         String   @unique
+  brand           Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  createdById     String
+  /// Numeric id without the act_ prefix.
+  adAccountId     String
+  name            String?
+  currency        String   @default("INR")
+  /// System-user access token, encrypted with SOCIAL_TOKEN_KEY.
+  accessTokenEnc  String
+  pageId          String?
+  instagramUserId String?
+  /// Minor units. Null = nothing may be started or raised.
+  dailyLimitMinor Int?
+  /// "active" | "reauth_required"
+  status          String   @default("active")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("meta_ad_accounts")
+}
+
+/// What was done to the ad account from CatGPT. action "create" with approvedAt null = waiting for approval.
+model MetaAdAction {
+  id         String    @id @default(uuid())
+  brandId    String
+  userId     String
+  action     String
+  objectId   String
+  detail     Json      @default("{}")
+  approvedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([brandId, action, createdAt])
+  @@map("meta_ad_actions")
 }

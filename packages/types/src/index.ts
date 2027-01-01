@@ -1182,3 +1182,4 @@ export * from "./shooting-guide-plan";
 export * from "./ig-analysis";
 export * from "./ig-ideas";
 export * from "./ig-production";
+export * from "./meta-ads";
